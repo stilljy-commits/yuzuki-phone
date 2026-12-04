@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { VoicePreviewLibrary, PreviewAudioStore, TTS_PREVIEW_TEXT, exportPreviewLibrary, importPreviewLibrary } from '../config/tts-preview-library.js';
-import { sortVoicePoolByUsage } from '../config/voice-pool-usage.js';
+import { sortVoicePoolByUsage, syncManualVolcBindings } from '../config/voice-pool-usage.js';
 import { sampleContactText, buildContactHistory } from '../apps/wechat/contact-generation-context.js';
 import { WechatData } from '../apps/wechat/wechat-data.js';
 import { parseImportantCharacterTables, readImportantCharacterDatabase } from '../apps/wechat/character-database.js';
@@ -118,7 +118,7 @@ function usageData() {
     const writes = [];
     const data = Object.create(WechatData.prototype);
     const values = { 'phone-tts-provider': 'volcengine', 'phone-tts-volc-voice-pool': JSON.stringify([{ id: 'auto', gender: 'f' }]) };
-    data.storage = { get: key => values[key], set: async (...args) => writes.push(args) };
+    data.storage = { get: key => values[key], set: async (key, value) => { values[key] = value; writes.push(key); } };
     data.data = { contacts: [
         { id: 'a', name: '甲', ttsVoices: { volcengine: 'used' }, gender: 'female' },
         { id: 'b', name: '乙', ttsVoices: { volcengine: 'used' }, ttsProvider: 'minimax_cn' },
@@ -127,14 +127,16 @@ function usageData() {
     return { data, writes };
 }
 
-test('usage sorts unused first, counts manual and automatic voices once per character without writing pins', () => {
+test('usage ranks the most manual bindings first and keeps import order for ties', () => {
     const { data, writes } = usageData();
-    const result = sortVoicePoolByUsage([{ id: 'used' }, { id: 'free-b' }, { id: 'auto' }, { id: 'free-a' }], data);
-    assert.deepEqual(result.map(v => [v.id, v.usageCount, v.sourceIndex]), [['free-b', 0, 1], ['free-a', 0, 3], ['auto', 1, 2], ['used', 2, 0]]);
-    assert.deepEqual(result.at(-1).usedBy, ['甲', '乙']); assert.equal(writes.length, 0);
-    data.data.contacts = [];
-    data.data.chats = [];
-    assert.ok(sortVoicePoolByUsage([{ id: 'used' }], data).every(v => !v.usageCount));
+    syncManualVolcBindings(data.storage, '作品甲', [...data.data.contacts, data.data.contacts[0]]);
+    syncManualVolcBindings(data.storage, '作品乙', [{ id: 'a', name: '丁', ttsVoices: { volcengine: 'free-a' } }]);
+    const result = sortVoicePoolByUsage([{ id: 'free-b' }, { id: 'used' }, { id: 'auto' }, { id: 'free-a' }], data.storage);
+    assert.deepEqual(result.map(v => [v.id, v.usageCount, v.sourceIndex]), [['used', 2, 1], ['free-a', 1, 3], ['free-b', 0, 0], ['auto', 0, 2]]);
+    assert.deepEqual(result[0].manualNames, ['甲', '乙']);
+    assert.deepEqual(writes, ['phone-tts-volc-manual-bindings', 'phone-tts-volc-manual-bindings']);
+    syncManualVolcBindings(data.storage, '作品甲', []);
+    assert.deepEqual(sortVoicePoolByUsage([{ id: 'used' }, { id: 'free-a' }], data.storage).map(v => v.usageCount), [1, 0]);
 });
 
 test('contact history includes names after the old 180-char cut, old messages and actual speakers', () => {

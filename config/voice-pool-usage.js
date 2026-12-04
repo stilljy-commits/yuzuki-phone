@@ -1,29 +1,42 @@
-// Count only the currently loaded work's WeChat characters. Reading this list
-// must not create automatic voice pins or save any contact changes.
-export function sortVoicePoolByUsage(pool, wechatData) {
-    const usage = new Map();
-    const roles = [...(wechatData?.data?.contacts || []), ...(wechatData?.data?.chats || []).filter(c => c?.type !== 'group')];
-    const seenIds = new Set(), seenNames = new Set();
-    const normalize = name => String(name || '').replace(/\s+/g, '').toLowerCase();
-    for (const role of roles) {
-        if (!role || role === wechatData?.data?.userInfo || (role.id && role.id === wechatData?.data?.userInfo?.id)) continue;
-        const canonical = (role.contactId ? wechatData.getContact?.(role.contactId) : null)
-            || wechatData.findContactByNameLoose?.(role.name, { includeChats: false }) || role;
-        const nameKey = normalize(canonical.name || role.name);
-        if (!nameKey || seenNames.has(nameKey) || (canonical.id && seenIds.has(canonical.id))) continue;
-        seenNames.add(nameKey); if (canonical.id) seenIds.add(canonical.id);
-        const voices = canonical.ttsVoices || {};
-        const hasVoices = Object.values(voices).some(value => String(value || '').trim());
-        const provider = canonical.ttsProvider || wechatData.storage?.get?.('phone-tts-provider') || 'minimax_cn';
-        let voice = String(voices.volcengine || (!hasVoices && provider === 'volcengine' ? canonical.ttsVoice || '' : '')).trim();
-        if (!voice) {
-            const resolved = wechatData.resolveTtsVoiceByName?.(canonical.name, { includeChats: true, persistAutoPick: false });
-            if (resolved?.provider === 'volcengine') voice = String(resolved.voice || '').trim();
-        }
-        if (!voice) continue;
-        if (!usage.has(voice)) usage.set(voice, []);
-        usage.get(voice).push(wechatData.getContactDisplayName?.(canonical) || canonical.name || role.name);
+const MANUAL_BINDINGS_KEY = 'phone-tts-volc-manual-bindings';
+const OLD_HISTORY_KEY = 'phone-tts-volc-manual-history';
+
+function readManualVolcBindings(storage) {
+    const bindings = storage?.get?.(MANUAL_BINDINGS_KEY);
+    return Array.isArray(bindings) ? bindings.filter(row => row?.scope && row.contactId && row.voice && row.name) : [];
+}
+
+// Replace this work's entries with its saved manual choices. Auto picks use a separate map.
+export function syncManualVolcBindings(storage, scope, contacts) {
+    if (!scope || !storage?.set || !Array.isArray(contacts)) return;
+    if (storage.get?.(OLD_HISTORY_KEY) != null) void storage.remove?.(OLD_HISTORY_KEY);
+
+    const next = new Map();
+    for (const contact of contacts) {
+        const contactId = contact?.id;
+        if (!contactId) continue;
+        const voice = String(contact.ttsVoices?.volcengine || '').trim();
+        const name = String(contact.realName || contact.nickname || contact.name || contact.remark || '').trim();
+        if (voice && name) next.set(contactId, { scope, contactId, voice, name });
     }
-    return pool.map((item, sourceIndex) => ({ ...item, sourceIndex, usageCount: usage.get(item.id)?.length || 0, usedBy: usage.get(item.id) || [] }))
-        .sort((a, b) => a.usageCount - b.usageCount || a.sourceIndex - b.sourceIndex);
+
+    const bindings = readManualVolcBindings(storage);
+    const previous = bindings.filter(row => row.scope === scope);
+    const unchanged = previous.length === next.size && previous.every(({ contactId, voice, name }) => {
+        const current = next.get(contactId);
+        return current?.voice === voice && current.name === name;
+    });
+    if (!unchanged) void storage.set(MANUAL_BINDINGS_KEY, [...bindings.filter(row => row.scope !== scope), ...next.values()]);
+}
+
+export function sortVoicePoolByUsage(pool, storage) {
+    const usage = new Map();
+    for (const { voice, name } of readManualVolcBindings(storage)) {
+        if (!usage.has(voice)) usage.set(voice, []);
+        usage.get(voice).push(name);
+    }
+    return pool.map((item, sourceIndex) => {
+        const names = usage.get(item.id) || [];
+        return { ...item, sourceIndex, usageCount: names.length, manualNames: [...new Set(names)] };
+    }).sort((a, b) => b.usageCount - a.usageCount || a.sourceIndex - b.sourceIndex);
 }

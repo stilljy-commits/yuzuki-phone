@@ -15,9 +15,9 @@
 import { ImageCropper } from '../settings/image-cropper.js?v=20261204-integration171';
 import { AlbumData } from '../album/album-data.js';
 import { AlbumImagePicker } from '../album/album-image-picker.js';
-import { ContactProfileView } from './contact-profile.js?v=20261204-integration171';
+import { ContactProfileView } from './contact-profile.js?v=20261204-voice-history-p2';
 import { TtsVoicePreview, isVoicePreviewViewActive, watchVoicePreviewView } from '../../config/tts-preview.js?v=20261204-integration171';
-import { sortVoicePoolByUsage } from '../../config/voice-pool-usage.js?v=20261204-integration171';
+import { sortVoicePoolByUsage } from '../../config/voice-pool-usage.js?v=20261204-active-voice-p2';
 
 export class ContactsView {
     constructor(wechatApp) {
@@ -175,7 +175,7 @@ export class ContactsView {
                 if (!id || seen.has(id)) return [];
                 seen.add(id);
                 return [{ id, label: String(item.label || '').trim(), gender: item.gender === 'f' ? '女' : (item.gender === 'm' ? '男' : '中性') }];
-            }), this.app.wechatData);
+            }), this.app.storage);
         } catch (e) {
             console.warn('读取豆包音色池失败:', e);
             return [];
@@ -185,42 +185,50 @@ export class ContactsView {
     _getVolcVoicePoolOptions(selectedVoice = '') {
         const selected = String(selectedVoice || '').trim();
         return this._getVolcVoicePool().map(item => {
-            const label = item.label ? `${item.label} · ${item.gender}（${item.id}）` : `${item.id} · ${item.gender}`;
+            const label = [item.label || item.id, item.gender, ...(item.manualNames || [])].join(' · ');
             return `<option value="${this._escapeAttr(item.id)}"${item.id === selected ? ' selected' : ''}>${this._escapeHtml(label)}</option>`;
         }).join('');
     }
 
-    _renderVolcVoicePicker(pool) {
+    _renderVolcVoicePicker(pool, { quick = false } = {}) {
         if (!pool.length) return '<div class="wechat-voice-picker-empty">音色池为空，请先在手机设置中导入。</div>';
-        return `<details class="wechat-voice-picker" id="edit-contact-volc-picker">
-            <summary><span id="edit-contact-volc-picker-summary">浏览导入音色池</span><span>${pool.length} 款音色</span></summary>
+        return `${quick ? '<div class="wechat-voice-picker wechat-voice-picker-quick">' : `<details class="wechat-voice-picker" id="edit-contact-volc-picker">
+            <summary><span id="edit-contact-volc-picker-summary">浏览导入音色池</span><span>${pool.length} 款音色</span></summary>`}
             <div class="wechat-voice-picker-body">
-                <div class="wechat-voice-picker-empty">优先本地试听，仅缺少音频时生成约49字。未使用的排在前面；人数含已保存绑定与自动分配，同一人物只计一次。批量生成和下载请到设置 → 语音 → 豆包音色池。</div>
-                <input type="search" id="edit-contact-volc-pool-search" aria-label="搜索导入音色" placeholder="搜索名称或音色 ID">
+                <div class="wechat-voice-picker-empty">按跨作品当前手动绑定人数从多到少排序。可搜索角色名。${quick ? '点“使用”立即保存。' : '试听优先使用本地音频。'}</div>
+                <input type="search" id="edit-contact-volc-pool-search" aria-label="搜索导入音色" placeholder="搜索音色或角色名">
                 <div class="wechat-voice-picker-list" role="region" aria-label="导入音色选择列表">
                     ${pool.map((item, index) => `<div class="wechat-voice-picker-row" data-voice-index="${index}">
-                        <div class="wechat-voice-picker-info"><div class="wechat-voice-picker-name">${this._escapeHtml(item.label || item.id)} <span title="${this._escapeAttr((item.usedBy || []).join('、') || '当前作品无人使用')}" style="font-size:11px;color:${item.usageCount ? '#c07720' : '#259b58'};">${item.usageCount || 0}人</span></div><div class="wechat-voice-picker-id">${this._escapeHtml(item.gender)} · ${this._escapeHtml(item.id)}</div></div>
+                        <div class="wechat-voice-picker-info"><div class="wechat-voice-picker-name">${this._escapeHtml(item.label || item.id)} <span data-voice-usage title="跨作品手动绑定人数" style="font-size:11px;color:${item.usageCount ? '#c07720' : '#259b58'};">${item.usageCount || 0}人</span></div><div class="wechat-voice-picker-roles">${this._escapeHtml([item.gender, ...(item.manualNames || [])].join(' · '))}</div></div>
                         <button type="button" data-voice-preview="${index}" aria-label="试听 ${this._escapeAttr(item.label || item.id)}" aria-pressed="false">试听</button>
                         <button type="button" data-voice-use="${index}" aria-label="使用 ${this._escapeAttr(item.label || item.id)}" aria-pressed="false">使用</button>
                     </div>`).join('')}
                 </div>
                 <div id="edit-contact-volc-pool-empty" class="wechat-voice-picker-empty" hidden>没有匹配的音色</div>
             </div>
-        </details>`;
+        ${quick ? '</div>' : '</details>'}`;
     }
 
-    _bindVolcVoicePicker(root, { pool, preview, onSelect }) {
+    _bindVolcVoicePicker(root, { pool, preview, onSelect, getSelectedVoice, languageBoost }) {
         const input = root.querySelector('.edit-contact-tts-provider-input[data-provider="volcengine"]');
         const provider = root.querySelector('#edit-contact-tts-provider-select');
         const rows = Array.from(root.querySelectorAll('[data-voice-index]'));
         const sync = () => {
-            const voice = String(input?.value || '').trim();
+            const voice = String(getSelectedVoice?.() ?? input?.value ?? '').trim();
             rows.forEach(row => {
                 const selected = pool[Number(row.dataset.voiceIndex)]?.id === voice;
                 row.classList.toggle('is-selected', selected);
                 const button = row.querySelector('[data-voice-use]');
                 button.textContent = selected ? '已选' : '使用';
                 button.setAttribute('aria-pressed', String(selected));
+                const info = row.querySelector('.wechat-voice-picker-roles');
+                const usage = row.querySelector('[data-voice-usage]');
+                const item = pool[Number(row.dataset.voiceIndex)];
+                if (info && item) info.textContent = [item.gender, ...(item.manualNames || [])].join(' · ');
+                if (usage && item) {
+                    usage.textContent = `${item.usageCount || 0}人`;
+                    usage.style.color = item.usageCount ? '#c07720' : '#259b58';
+                }
             });
             const summary = root.querySelector('#edit-contact-volc-picker-summary');
             const selected = pool.find(item => item.id === voice);
@@ -230,18 +238,28 @@ export class ContactsView {
             button.onclick = () => {
                 const item = pool[Number(button.dataset.voicePreview)];
                 if (item) void preview.play({ provider: 'volcengine', voice: item.id, label: item.label || item.id,
-                    languageBoost: root.querySelector('#edit-contact-tts-language-select')?.value || 'auto', requestTimeoutMs: 30000 }, button);
+                    languageBoost: languageBoost || root.querySelector('#edit-contact-tts-language-select')?.value || 'auto', requestTimeoutMs: 30000 }, button);
             };
         });
         root.querySelectorAll('[data-voice-use]').forEach(button => {
             button.onclick = () => {
                 const item = pool[Number(button.dataset.voiceUse)];
-                if (!item || !input) return;
+                if (!item || (!input && !getSelectedVoice)) return;
                 preview.stop();
-                input.value = item.id;
-                if (provider) provider.value = 'volcengine';
+                if (input) {
+                    input.value = item.id;
+                    if (provider) provider.value = 'volcengine';
+                }
+                const order = onSelect?.(item);
+                if (Array.isArray(order)) {
+                    const list = root.querySelector('.wechat-voice-picker-list');
+                    const rowsByVoice = new Map(rows.map(row => [pool[Number(row.dataset.voiceIndex)].id, row]));
+                    const focused = button.matches(':focus');
+                    order.map(voice => rowsByVoice.get(voice.id)).filter(Boolean).forEach(row => list.append(row));
+                    search.oninput();
+                    if (focused && !button.closest('[hidden]')) button.focus({ preventScroll: true });
+                }
                 sync();
-                onSelect?.(item);
             };
         });
         const search = root.querySelector('#edit-contact-volc-pool-search');
@@ -250,7 +268,7 @@ export class ContactsView {
             let count = 0;
             rows.forEach(row => {
                 const item = pool[Number(row.dataset.voiceIndex)];
-                row.hidden = !`${item.label} ${item.id} ${item.gender}`.toLocaleLowerCase().includes(keyword);
+                row.hidden = ![item.label, item.id, item.gender, ...(item.manualNames || [])].join(' ').toLocaleLowerCase().includes(keyword);
                 if (!row.hidden) count++;
             });
             const empty = root.querySelector('#edit-contact-volc-pool-empty');
@@ -260,6 +278,69 @@ export class ContactsView {
         input?.addEventListener('change', sync);
         sync();
         return sync;
+    }
+
+    _bindContactVoiceQuick(root, contact, isCurrent) {
+        const toggle = root.querySelector('#contact-profile-voice-toggle');
+        const value = toggle.querySelector('strong');
+        const panel = root.querySelector('#contact-profile-voice-panel');
+        const status = root.querySelector('#contact-profile-voice-status');
+        const currentView = root.closest('.phone-view-current');
+        const data = this.app.wechatData;
+        const getVoice = () => data.resolveTtsVoiceByName(contact.name, { includeChats: false, persistAutoPick: false });
+        const showVoice = (pool) => {
+            const resolved = getVoice();
+            const gender = data.getContactGender?.(contact.id) || contact.gender;
+            const fallback = !resolved.voice && this.app.chatView?._getGenderFallbackTtsVoice?.(gender);
+            const { provider, voice } = fallback?.voice ? fallback : resolved;
+            const providerName = this._getTtsProviderOptions().find(option => option.id === provider)?.label || provider;
+            const named = provider === 'volcengine' && pool.find(item => item.id === voice)?.label;
+            const label = named || voice || `${providerName}默认音色`;
+            value.textContent = `${label}${resolved.autoAssigned ? '（自动）' : fallback?.voice ? '（默认）' : ''}`;
+            toggle.title = value.textContent;
+        };
+        showVoice(this._getVolcVoicePool());
+        const preview = new TtsVoicePreview({
+            isActive: () => !panel.hidden && isCurrent() && isVoicePreviewViewActive(currentView),
+            watchActive: onChange => watchVoicePreviewView(currentView, onChange),
+            onState: ({ state, options, error }) => {
+                status.textContent = error || (state === 'playing' ? `正在试听${options.label}（${options.source === 'local' ? '本地音频' : '新生成'}）` : state === 'loading' ? '正在准备试听…' : '');
+            }
+        });
+        toggle.onclick = () => {
+            if (!panel.hidden) {
+                panel.hidden = true;
+                toggle.setAttribute('aria-expanded', 'false');
+                preview.stop();
+                return;
+            }
+            const pool = this._getVolcVoicePool();
+            const list = panel.querySelector('.wechat-profile-voice-list');
+            list.innerHTML = this._renderVolcVoicePicker(pool, { quick: true });
+            panel.hidden = false;
+            toggle.setAttribute('aria-expanded', 'true');
+            this._bindVolcVoicePicker(list, {
+                pool, preview, languageBoost: contact.ttsLanguageBoost,
+                getSelectedVoice: () => {
+                    const current = getVoice();
+                    return current.provider === 'volcengine' && !current.autoAssigned ? current.voice : '';
+                },
+                onSelect: item => {
+                    if (!isCurrent() || data.getContact(contact.id) !== contact) return;
+                    const ttsVoices = { ...this._getContactTtsVoices(contact), volcengine: item.id };
+                    if (!data.updateContact(contact.id, { ttsVoices, ttsProvider: 'volcengine' })) {
+                        status.textContent = '音色保存失败，请重新打开人物详情。';
+                        return;
+                    }
+                    const updatedPool = this._getVolcVoicePool();
+                    const updatedById = new Map(updatedPool.map(voice => [voice.id, voice]));
+                    pool.forEach(voice => Object.assign(voice, updatedById.get(voice.id)));
+                    showVoice(updatedPool);
+                    status.textContent = `已保存${item.label || item.id}`;
+                    return updatedPool;
+                }
+            });
+        };
     }
 
     _getTtsVoiceHistoryOptions() {

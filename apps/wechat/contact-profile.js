@@ -129,7 +129,10 @@ export class ContactProfileView {
             <div class="wechat-app wechat-contact-profile" data-contact-profile-id="${escapeHtml(id)}" data-profile-scope="${escapeHtml(scope)}">
                 <div class="wechat-header"><div class="wechat-header-left"><button class="wechat-back-btn" id="back-contact-profile" aria-label="返回"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg></button></div><div class="wechat-header-title">人物详情</div><div class="wechat-header-right"></div></div>
                 <div class="wechat-content" style="padding:16px;background:#f2f2f7;">
-                    <div style="display:flex;gap:14px;align-items:center;margin-bottom:16px;"><div style="width:64px;height:64px;border-radius:12px;overflow:hidden;flex-shrink:0;">${avatar}</div><div style="min-width:0;"><div style="font-size:20px;font-weight:700;overflow-wrap:anywhere;">${escapeHtml(contact.remark || contact.name)}</div><div style="font-size:12px;color:#888;margin-top:5px;">${escapeHtml(contact.relation || contact.name)}</div></div></div>
+                    <div class="wechat-profile-intro"><div style="width:64px;height:64px;border-radius:12px;overflow:hidden;">${avatar}</div><div style="min-width:0;"><div style="font-size:20px;font-weight:700;overflow-wrap:anywhere;">${escapeHtml(contact.remark || contact.name)}</div><div style="font-size:12px;color:#888;margin-top:5px;">${escapeHtml(contact.relation || contact.name)}</div></div>
+                        <button type="button" id="contact-profile-voice-toggle" class="wechat-profile-voice-toggle" aria-expanded="false" aria-controls="contact-profile-voice-panel"><span>当前音色 <span aria-hidden="true">▾</span></span><strong></strong></button>
+                    </div>
+                    <div id="contact-profile-voice-panel" class="wechat-profile-voice-panel" hidden><div class="wechat-profile-voice-list"></div><div id="contact-profile-voice-status" class="wechat-profile-voice-status" role="status"></div></div>
                     <div style="background:#fff;border-radius:14px;padding:16px;margin-bottom:12px;">
                         <div style="display:flex;justify-content:space-between;gap:8px;align-items:center;margin-bottom:12px;"><strong>详细资料</strong><div style="display:flex;gap:8px;"><button id="generate-contact-profile" class="wechat-profile-small-btn">生成资料</button><button id="edit-contact-profile" class="wechat-profile-small-btn">手动编辑</button></div></div>
                         <div id="contact-profile-status" role="status" style="font-size:12px;color:#888;margin-bottom:10px;"></div>
@@ -141,6 +144,8 @@ export class ContactProfileView {
             </div>`, `wechat-contact-profile-${id}`);
         const root = this._root(id);
         if (!root) return;
+        const data = this.app.wechatData;
+        this.owner._bindContactVoiceQuick(root, contact, () => this._root(id) === root && this.app.wechatData === data);
         root.querySelector('#back-contact-profile').onclick = () => {
             this.app.currentView = options.returnToChatId ? 'chats' : 'contacts';
             this.app.currentChat = options.returnToChatId ? this.app.wechatData.getChat(options.returnToChatId) : null;

@@ -55,11 +55,11 @@ import {
 } from './apps/mofo/mofo-renderer.js';
 
 const ST_PHONE_BASE_URL = new URL('./', import.meta.url).href;
-const ST_PHONE_VERSION = '1.7.1-p1';
+const ST_PHONE_VERSION = '1.7.1-p2';
 const ST_PHONE_CSS_REVISION = '20261118-online-group-invitation';
 const ST_PHONE_APP_SWIPE_REVISION = '20261002-wechat-chat-return';
 const ST_PHONE_ALBUM_MODULE_REVISION = '20261114-stable-picture-icons';
-const ST_PHONE_WECHAT_MODULE_REVISION = '20261204-integration171';
+const ST_PHONE_WECHAT_MODULE_REVISION = '20261204-active-voice-p2';
 const ST_PHONE_WEIBO_MODULE_REVISION = '20261002-first-return-guard';
 const ST_PHONE_X_MODULE_REVISION = '20261010-publish-guard';
 const ST_PHONE_HONEY_ASSET_REVISION = '20261003-theme-media-recovery';
@@ -167,11 +167,11 @@ const WECHAT_OFFLINE_INTEROP_PREFERENCE_SUFFIX = '-interop-preference';
 const WECHAT_MESSAGE_SOUND_URL = new URL('./assets/sounds/iphone-message-notification.mp3', ST_PHONE_BASE_URL).href;
 const ST_PHONE_CURRENT_UPDATE = {
     version: ST_PHONE_VERSION,
-    date: '2026-12-04',
+    date: '2026-12-05',
     items: [
-        "【整合】同步原版 1.7.1 的微信转发、文字文件、群邀请、头像与通话更新，以及钱包、生图、日记、桌面和移动端修复。",
-        "【保留】豆包音色池、本地试听和 ZIP 备份、音色使用人数、重要角色表补全与人物详情。",
-        "【保留】头像裁剪、让对方先说、语音心情和完整语气，并兼容新版微信聊天。"
+        "【新增】单聊顶部可点头像打开人物详情，空白聊天也能访问。",
+        "【优化】人物详情右上角可查看当前音色、试听和切换豆包音色。",
+        "【优化】音色列表显示各作品当前手动绑定的角色，按绑定人数从多到少排序。换绑或解绑后，旧音色会移除该角色。"
     ]
 };
 
@@ -2338,7 +2338,7 @@ if (window.GGP_Loaded) {
             || window.VirtualPhone.cachedWechatData
             || null;
         if (wechatData) return wechatData;
-        const module = await import('./apps/wechat/wechat-data.js?v=20261204-integration171');
+        const module = await import('./apps/wechat/wechat-data.js?v=20261204-active-voice-p2');
         wechatData = new module.WechatData(storage);
         window.VirtualPhone.cachedWechatData = wechatData;
         return wechatData;
@@ -3083,7 +3083,7 @@ if (window.GGP_Loaded) {
             const latestTime = currentTime || tm?.getCurrentStoryTime?.();
             if (!latestTime?.date) return [];
 
-            const module = await import('./apps/wechat/wechat-data.js?v=20261204-integration171');
+            const module = await import('./apps/wechat/wechat-data.js?v=20261204-active-voice-p2');
             if (!window.VirtualPhone) window.VirtualPhone = {};
             const existingWechatData = window.VirtualPhone.wechatApp?.wechatData
                 || window.VirtualPhone.cachedWechatData
@@ -8531,7 +8531,7 @@ if (window.GGP_Loaded) {
         const conversationId = getCurrentTavernConversationIdentity(context);
 
         // 导入 WechatData（使用单例模式，确保消息被存储）
-        import('./apps/wechat/wechat-data.js?v=20261204-integration171').then(async module => {
+        import('./apps/wechat/wechat-data.js?v=20261204-active-voice-p2').then(async module => {
             let wechatData;
 
             if (getCurrentTavernConversationIdentity() !== conversationId) {
@@ -9653,7 +9653,7 @@ if (window.GGP_Loaded) {
             const sourceConversationId = getCurrentTavernConversationIdentity();
 
             // 导入 WeChat 数据模块处理
-            import('./apps/wechat/wechat-data.js?v=20261204-integration171').then(async module => {
+            import('./apps/wechat/wechat-data.js?v=20261204-active-voice-p2').then(async module => {
                 let wechatData;
                 if (getCurrentTavernConversationIdentity() !== sourceConversationId) {
                     console.warn('⚠️ 微信回复写入前会话已切换，丢弃旧会话回调');
@@ -9930,7 +9930,7 @@ if (window.GGP_Loaded) {
         if (!/"moments"\s*:/.test(sourceText)) return null;
 
         try {
-            const module = await import('./apps/wechat/wechat-data.js?v=20261204-integration171');
+            const module = await import('./apps/wechat/wechat-data.js?v=20261204-active-voice-p2');
             if (!window.VirtualPhone) window.VirtualPhone = {};
 
             const context = getContext();
@@ -9977,7 +9977,7 @@ if (window.GGP_Loaded) {
         if (payments.length === 0) return [];
 
         const sourceConversationId = getCurrentTavernConversationIdentity();
-        const module = await import('./apps/wechat/wechat-data.js?v=20261204-integration171');
+        const module = await import('./apps/wechat/wechat-data.js?v=20261204-active-voice-p2');
         if (getCurrentTavernConversationIdentity() !== sourceConversationId) {
             console.warn('⚠️ [线上支付] 扣款前会话已切换，丢弃旧会话回调');
             return [];
@@ -12555,7 +12555,7 @@ if (window.GGP_Loaded) {
 
                     let wechatData = window.VirtualPhone?.wechatApp?.wechatData || window.VirtualPhone?.cachedWechatData;
                     if (!wechatData) {
-                        const module = await import('./apps/wechat/wechat-data.js?v=20261204-integration171');
+                        const module = await import('./apps/wechat/wechat-data.js?v=20261204-active-voice-p2');
                         wechatData = new module.WechatData(storage);
                     }
 
@@ -12785,7 +12785,7 @@ if (window.GGP_Loaded) {
                                     || window.VirtualPhone.cachedWechatData
                                     || null;
                                 if (!wechatDataInstance && storage) {
-                                    const module = await import('./apps/wechat/wechat-data.js?v=20261204-integration171');
+                                    const module = await import('./apps/wechat/wechat-data.js?v=20261204-active-voice-p2');
                                     if (getCurrentTavernConversationIdentity() !== sourceConversationId) {
                                         console.warn('⚠️ 微信删楼回滚期间会话已切换，丢弃旧会话回调');
                                         return;
@@ -13086,7 +13086,7 @@ if (window.GGP_Loaded) {
                                     let wechatDataInstance = window.VirtualPhone?.wechatApp?.wechatData || window.VirtualPhone?.cachedWechatData;
                                     if (!wechatDataInstance && storage) {
                                         try {
-                                            const module = await import('./apps/wechat/wechat-data.js?v=20261204-integration171');
+                                            const module = await import('./apps/wechat/wechat-data.js?v=20261204-active-voice-p2');
                                             if (!window.VirtualPhone) window.VirtualPhone = {};
                                             window.VirtualPhone.cachedWechatData = new module.WechatData(storage);
                                             wechatDataInstance = window.VirtualPhone.cachedWechatData;

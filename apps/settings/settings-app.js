@@ -15,7 +15,7 @@ import { bindPhoneColorPickers } from '../../phone/color-picker.js';
 import { ImageUploadManager } from './image-upload.js?v=20261108-original-background';
 import { ImageCropper } from './image-cropper.js';
 import { TtsVoicePreview, isVoicePreviewViewActive, watchVoicePreviewView } from '../../config/tts-preview.js?v=20261204-integration171';
-import { sortVoicePoolByUsage } from '../../config/voice-pool-usage.js?v=20261204-integration171';
+import { sortVoicePoolByUsage } from '../../config/voice-pool-usage.js?v=20261204-active-voice-p2';
 import { renderPreviewLibraryControls, bindPreviewLibraryControls } from '../../config/tts-preview-library-view.js?v=20261204-integration171';
 import { AlbumData } from '../album/album-data.js';
 import { AlbumImagePicker } from '../album/album-image-picker.js';
@@ -3543,7 +3543,7 @@ export class SettingsApp {
                                             <div style="font-size: 13px; font-weight: 700; color: #333;">音色池</div>
                                             <span id="phone-tts-volc-pool-stats" style="font-size: 11px; color: #999;"></span>
                                         </div>
-                                        <div class="setting-desc" style="margin-bottom:8px;">按当前作品使用人数升序排列，未使用的优先。含已保存的豆包绑定与自动分配，同一人物只计一次。</div>
+                                        <div class="setting-desc" style="margin-bottom:8px;">按各作品当前手动绑定的人数从多到少排序。</div>
                                         <div id="phone-tts-volc-pool-list" style="max-height: 240px; overflow-y: auto; border: 1px solid #f0f0f0; border-radius: 8px;"></div>
                                         ${renderPreviewLibraryControls()}
                                         <button id="phone-tts-volc-pool-clear" style="width: 100%; height: 30px; margin-top: 8px; border: 1px solid #ffd6d6; border-radius: 8px; background: #fff; color: #ff3b30; font-size: 12px; cursor: pointer;">清空音色池</button>
@@ -11346,13 +11346,13 @@ export class SettingsApp {
                 listEl.innerHTML = '<div style="padding: 14px 10px; text-align: center; color: #999; font-size: 12px;">音色池为空：把音色批量粘贴到上方文本框后点「导入」</div>';
                 return;
             }
-            listEl.innerHTML = sortVoicePoolByUsage(pool, getWechatData()).map((v) => {
+            listEl.innerHTML = sortVoicePoolByUsage(pool, this.storage).map((v) => {
                 const i = v.sourceIndex;
                 return `
                 <div style="display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-bottom: 1px solid #f5f5f5; font-size: 12px;">
                     <div style="flex: 1; min-width: 0;">
-                        <div style="color: #333; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${this._escapeHtml(v.label || v.id)} <span title="${this._escapeHtml(v.usedBy.join('、') || '当前作品无人使用')}" style="font-size:11px;color:${v.usageCount ? '#c07720' : '#259b58'};">${v.usageCount}人</span></div>
-                        <div style="color: #bbb; font-size: 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: monospace;">${this._escapeHtml(v.id)}</div>
+                        <div style="color: #333; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${this._escapeHtml(v.label || v.id)} <span title="跨作品手动绑定人数" style="font-size:11px;color:${v.usageCount ? '#c07720' : '#259b58'};">${v.usageCount}人</span></div>
+                        ${v.manualNames.length ? `<div style="color:#666;font-size:11px;overflow-wrap:anywhere;" aria-label="当前手动绑定的角色">${this._escapeHtml(v.manualNames.join('、'))}</div>` : ''}
                     </div>
                     <button type="button" data-pool-preview="${i}" aria-label="试听 ${this._escapeHtml(v.label || v.id)}" aria-pressed="false" style="flex-shrink:0;padding:3px 8px;border:1px solid #d8e3ef;border-radius:5px;background:#f2f7ff;color:#576b95;font-size:11px;cursor:pointer;">试听</button>
                     <span data-pool-gender="${i}" style="flex-shrink: 0; padding: 2px 8px; border-radius: 6px; background: ${v.gender === 'f' ? '#ffe3ec' : (v.gender === 'm' ? '#e3edff' : '#efefef')}; color: #666; font-size: 11px; cursor: pointer;">${volcGenderLabel(v.gender)}</span>

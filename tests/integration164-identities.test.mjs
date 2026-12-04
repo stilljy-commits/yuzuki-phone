@@ -23,11 +23,47 @@ test('nickname, remark and real name resolve to the old contact ID and keep its 
         assert.equal(data.resolveTtsVoiceByName(name, { persistAutoPick: false }).voice, 'pinned-voice');
         assert.equal(data.resolveTtsVoiceByName(name, { persistAutoPick: false }).contact.id, 'stable-id');
     }
-    const sorted = sortVoicePoolByUsage([{ id: 'pinned-voice' }, { id: 'another' }], data);
-    assert.deepEqual(sorted.map(v => [v.id, v.usageCount]), [['another', 0], ['pinned-voice', 1]]);
-    assert.deepEqual(sorted[1].usedBy, ['晓雨姐']); assert.equal(writes.length, 0);
+    const sorted = sortVoicePoolByUsage([{ id: 'pinned-voice' }, { id: 'another' }], data.storage);
+    assert.deepEqual(sorted.map(v => [v.id, v.usageCount]), [['pinned-voice', 0], ['another', 0]]);
+    assert.equal(writes.length, 0);
     data.data.contacts[0].ttsVoices.volcengine = 'manual';
     assert.equal(data.resolveTtsVoiceByName('林晓雨').voice, 'manual');
+});
+
+test('saving, changing, clearing and deleting voice bindings updates only the current work', async () => {
+    const { data, values } = setupData();
+    let context = { name2: '作品甲', chatId: '第一回' };
+    data._safeGetContext = () => context;
+    const contact = data.data.contacts[0];
+    data._messagesDirty = {};
+    data.saveData = WechatData.prototype.saveData;
+    data.storage.remove = async key => { delete values[key]; };
+    values['phone-tts-volc-manual-history'] = [{ scope: '旧作品', contactId: 'a', voice: 'another', name: '旧测试角色' }];
+    const pool = () => sortVoicePoolByUsage([{ id: 'pinned-voice' }, { id: 'another' }], data.storage)
+        .map(item => [item.id, item.usageCount, item.manualNames]);
+
+    values['phone-tts-provider'] = 'fish';
+    data.updateContact(contact.id, { ttsProvider: 'volcengine', ttsVoices: { volcengine: 'pinned-voice', fish: 'fish-voice' } });
+    assert.equal(data.resolveTtsVoiceByName('林晓雨').voice, 'pinned-voice');
+    assert.deepEqual(pool(), [['pinned-voice', 1, ['林晓雨']], ['another', 0, []]]);
+    assert.equal(values['phone-tts-volc-manual-history'], undefined);
+    data.updateContact(contact.id, { ttsVoices: { volcengine: 'another', fish: 'fish-voice' } });
+    assert.equal(data.resolveTtsVoiceByName('林晓雨').voice, 'another');
+    assert.equal(contact.ttsVoices.fish, 'fish-voice');
+    assert.deepEqual(pool(), [['another', 1, ['林晓雨']], ['pinned-voice', 0, []]]);
+    const firstWork = data.data;
+
+    context = { name2: '作品乙', chatId: '第一回' };
+    data.data = { contacts: [{ id: contact.id, name: '林霜', ttsVoices: { volcengine: 'another' } }], chats: [] };
+    await data.saveData();
+    assert.deepEqual(pool(), [['another', 2, ['林晓雨', '林霜']], ['pinned-voice', 0, []]]);
+    data.deleteContactAndChat(contact.id);
+    assert.deepEqual(pool(), [['another', 1, ['林晓雨']], ['pinned-voice', 0, []]]);
+
+    context = { name2: '作品甲', chatId: '第一回' };
+    data.data = firstWork;
+    data.updateContact(contact.id, { ttsVoices: { fish: 'fish-voice' }, ttsProvider: '' });
+    assert.deepEqual(pool(), [['pinned-voice', 0, []], ['another', 0, []]]);
 });
 
 test('profile generation identifies one person by real name with nickname and remark as aliases', () => {

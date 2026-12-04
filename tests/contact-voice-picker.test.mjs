@@ -3,12 +3,12 @@ import test from 'node:test';
 import { ContactsView } from '../apps/wechat/contacts-view.js';
 
 function picker() {
-    const pool = [{id:'first',label:'薇薇',gender:'女'},{id:'Second-ID',label:'小宇',gender:'男'}];
+    const pool = [{id:'first',label:'薇薇',gender:'女',manualNames:['林霜']},{id:'Second-ID',label:'小宇',gender:'男'}];
     const button = dataset => ({dataset,textContent:'使用',attributes:{},setAttribute(key,value){this.attributes[key]=value;}});
     const previews = pool.map((_,i)=>button({voicePreview:String(i)}));
     const uses = pool.map((_,i)=>button({voiceUse:String(i)}));
     const rows = pool.map((_,i)=>({dataset:{voiceIndex:String(i)},hidden:false,selected:false,
-        classList:{toggle(_class,value){rows[i].selected=value;}},querySelector:()=>uses[i]}));
+        classList:{toggle(_class,value){rows[i].selected=value;}},querySelector:selector=>selector==='[data-voice-use]' ? uses[i] : null}));
     const input={value:'existing-voice',handlers:{},addEventListener(name,fn){this.handlers[name]=fn;}};
     const provider={value:'fish'},search={value:''},summary={textContent:''},empty={hidden:true};
     const nodes={'.edit-contact-tts-provider-input[data-provider="volcengine"]':input,'#edit-contact-tts-provider-select':provider,
@@ -45,14 +45,15 @@ test('voice list filters by name and ID without requesting any audio',()=>{
     ui.search.value='second-id';ui.search.oninput();assert.equal(ui.rows[0].hidden,true);assert.equal(ui.rows[1].hidden,false);
     ui.search.value='没有这个人';ui.search.oninput();assert.equal(ui.empty.hidden,false);
     ui.search.value='薇薇';ui.search.oninput();assert.equal(ui.rows[0].hidden,false);assert.equal(ui.rows[1].hidden,true);
+    ui.search.value='林霜';ui.search.oninput();assert.equal(ui.rows[0].hidden,false);assert.equal(ui.rows[1].hidden,true);
     ui.search.value='';ui.search.oninput();assert.ok(ui.rows.every(row=>!row.hidden));assert.equal(ui.empty.hidden,true);
     assert.equal(ui.requests.length,0);assert.equal(ui.selected,0);
 });
 
 test('voice list escapes candidate names and attribute delimiters',()=>{
     const view=Object.create(ContactsView.prototype);
-    const html=view._renderVolcVoicePicker([{id:'id<1>',label:'薇薇" onclick="bad',gender:'女'}]);
+    const html=view._renderVolcVoicePicker([{id:'id<1>',label:'薇薇" onclick="bad',gender:'女',manualNames:['<林霜>']}]);
     assert.ok(html.includes('aria-label="试听 薇薇&quot; onclick=&quot;bad"'));
-    assert.match(html,/id&lt;1&gt;/);assert.doesNotMatch(html,/<button[^>]+ onclick="bad/);
+    assert.match(html,/&lt;林霜&gt;/);assert.doesNotMatch(html,/id&lt;1&gt;|<button[^>]+ onclick="bad/);
     assert.match(view._renderVolcVoicePicker([]),/先在手机设置中导入/);
 });

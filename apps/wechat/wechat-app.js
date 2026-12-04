@@ -11,9 +11,9 @@
  * ======================================================== */
 // 微信APP主程序
 import { ChatView } from './chat-view.js?v=20261204-integration171';
-import { ContactsView } from './contacts-view.js?v=20261204-integration171';
+import { ContactsView } from './contacts-view.js?v=20261204-active-voice-p2';
 import { MomentsView } from './moments-view.js?v=20261118-compose-stable-surfaces';
-import { WechatData } from './wechat-data.js?v=20261204-integration171';
+import { WechatData } from './wechat-data.js?v=20261204-active-voice-p2';
 import { readImportantCharacterDatabase } from './character-database.js?v=20261204-integration171';
 import { normalizeWechatUserAvatar } from './user-avatar.js';
 import { getWalletAssetTotals, parseWalletAssetEvaluation } from './wallet-assets.js?v=20261011-wallet-credit-repayment';
@@ -6674,6 +6674,10 @@ export class WechatApp {
             }
         }
 
+        const singleChat = this.currentChat && this.currentChat.type !== 'group' ? this.currentChat : null;
+        const headerContact = singleChat && ((singleChat.contactId && this.wechatData.getContact(singleChat.contactId))
+            || this.wechatData.findContactByNameLoose?.(singleChat.name, { includeChats: false }));
+        const headerAvatar = singleChat ? `<button type="button" class="wechat-header-contact-avatar" id="wechat-header-contact" aria-label="查看人物详情" title="查看人物详情">${this.renderAvatar(headerContact?.avatar || singleChat.avatar, '👤', headerContact?.name || singleChat.name)}</button>` : '';
         // 根据当前视图决定顶部栏内容
         const getHeaderTitle = () => {
             if (this.currentChat) {
@@ -6683,9 +6687,7 @@ export class WechatApp {
                     const shortName = this.getShortGroupName(this.currentChat.name, 6);
                     return `<span id="group-header-title" style="cursor: pointer;">${shortName}<span style="color:#666;">(${memberCount})</span></span>`;
                 }
-                const currentContact = this.currentChat.contactId
-                    ? this.wechatData.getContact(this.currentChat.contactId)
-                    : this.wechatData.getContactByName(this.currentChat.name);
+                const currentContact = headerContact;
                 const nickname = String(
                     this.wechatData.getContactDisplayName?.(currentContact)
                     || this.currentChat.name
@@ -6788,7 +6790,8 @@ export class WechatApp {
                             <i class="fa-solid fa-chevron-left" aria-hidden="true"></i>
                         </button>
                     </div>
-                    <div class="wechat-header-title">
+                    <div class="wechat-header-title${singleChat ? ' wechat-header-has-contact' : ''}">
+                        ${headerAvatar}
                         <span class="wechat-header-title-text">
                             ${getHeaderTitle()}
                             ${this.currentChat ? `<span class="status-dot ${this.chatView?.getHeaderStatusDotClass?.(this.currentChat.id) || 'dot-green'}"></span>` : ''}
@@ -7611,6 +7614,9 @@ export class WechatApp {
 
         // 首页搜索与线下提示词好友可见设置
         addClickListener('#wechat-search', () => this.showSearch());
+        addClickListener('#wechat-header-contact', () => {
+            if (this.currentChat && this.currentChat.type !== 'group') this.chatView.showAvatarSettings(this.currentChat);
+        });
         addClickListener('#wechat-offline-friend-settings', () => this.showOfflineFriendVisibilitySettings());
 
         // 通用返回按钮

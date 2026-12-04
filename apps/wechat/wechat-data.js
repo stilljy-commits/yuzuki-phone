@@ -19,6 +19,7 @@ import { sampleContactText, buildContactHistory, getContactGenerationScope } fro
 import { readImportantCharacterDatabase, formatCharacterDatabaseContext, databaseCharacterProfile } from './character-database.js?v=20261204-integration171';
 import { parseWechatFile } from './file-message.js';
 import { getTavernUserAvatarCandidates, isTavernPersonaAvatar, normalizeWechatUserAvatar } from './user-avatar.js';
+import { syncManualVolcBindings } from '../../config/voice-pool-usage.js?v=20261204-active-voice-p2';
 import {
     createWalletCreditBillingState,
     getWalletCreditBillingStatus,
@@ -546,6 +547,7 @@ export class WechatData {
                     }
 
                     // 🔥 懒加载：不加载 messages，初始为空
+                    if (Array.isArray(data.contacts)) this._syncManualContactVoices(contacts);
                     return {
                         userInfo: normalizedUserInfo,
                         chats: chats,
@@ -1428,6 +1430,17 @@ export class WechatData {
         return this._isLobbyMode(context) ? this.lobbyGlobalStorageKey : this.storageKey;
     }
 
+    _syncManualContactVoices(contacts) {
+        try {
+            const context = this._safeGetContext() || this.storage.getContext?.();
+            if (!context) return;
+            const scope = this._isLobbyMode(context) ? 'wechat-lobby' : getContactGenerationScope(context);
+            syncManualVolcBindings(this.storage, scope, contacts);
+        } catch (error) {
+            console.warn('记录手动音色失败:', error);
+        }
+    }
+
     _getCustomEmojiGlobalKey() {
         return this.customEmojiGlobalKey;
     }
@@ -1704,7 +1717,9 @@ export class WechatData {
                 return;
             }
 
-            await this.storage.set(key, jsonStr, false);
+            const write = this.storage.set(key, jsonStr, false);
+            this._syncManualContactVoices(baseData.contacts);
+            await write;
 
             // 🔥 2. 保存已修改的消息（每个聊天单独存储）
             for (const chatId in this._messagesDirty) {
@@ -3448,8 +3463,9 @@ export class WechatData {
         const providerVoices = (contact?.ttsVoices && typeof contact.ttsVoices === 'object')
             ? contact.ttsVoices
             : {};
-        const globalProviderVoice = String(providerVoices?.[globalProvider] || '').trim();
-        const provider = globalProviderVoice ? globalProvider : (boundProvider || globalProvider);
+        const boundVolcVoice = boundProvider === 'volcengine' && String(providerVoices.volcengine || '').trim();
+        const globalProviderVoice = String(providerVoices[globalProvider] || '').trim();
+        const provider = !boundVolcVoice && globalProviderVoice ? globalProvider : (boundProvider || globalProvider);
         const providerVoice = String(providerVoices?.[provider] || '').trim();
         const hasProviderVoiceConfig = Object.values(providerVoices).some(value => String(value || '').trim());
         const baseVoice = providerVoice || (hasProviderVoiceConfig ? '' : String(contact?.ttsVoice || '').trim());

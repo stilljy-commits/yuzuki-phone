@@ -10297,7 +10297,7 @@ input:checked + .toggle-slider:before {
 .wechat-app .wechat-voice-picker-row.is-selected { background:#f0faf4; }
 .wechat-app .wechat-voice-picker-info { flex:1; min-width:0; }
 .wechat-app .wechat-voice-picker-name { color:#30343b; font-size:12px; overflow-wrap:anywhere; }
-.wechat-app .wechat-voice-picker-id { color:#999; font-size:10px; overflow-wrap:anywhere; margin-top:3px; }
+.wechat-app .wechat-voice-picker-roles { color:#667085; font-size:11px; overflow-wrap:anywhere; margin-top:3px; }
 .wechat-app .wechat-voice-picker-row button { flex-shrink:0; min-width:42px; padding:6px 7px; border:1px solid #dce4ef; border-radius:6px; background:#f3f7ff; color:#576b95; font-size:11px; cursor:pointer; }
 .wechat-app .wechat-voice-picker-row button[data-voice-use] { border-color:#ccebd9; background:#effaf3; color:#198b55; }
 .wechat-app .wechat-voice-picker-row button[aria-pressed="true"] { border-color:#07c160; }
@@ -10305,6 +10305,57 @@ input:checked + .toggle-slider:before {
 .wechat-app .wechat-profile-field { margin:0 0 13px; }
 .wechat-app .wechat-profile-field-label { margin-bottom:3px; color:#8b8d94; font-size:11px; }
 .wechat-app .wechat-profile-field-value { color:#30323a; font-size:14px; line-height:1.6; white-space:pre-wrap; overflow-wrap:anywhere; }
+.wechat-app .wechat-header-has-contact {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    min-width: 0;
+}
+.wechat-app .wechat-header-contact-avatar {
+    width: 32px;
+    height: 32px;
+    flex: 0 0 32px;
+    overflow: hidden;
+    border: 0;
+    border-radius: 7px;
+    padding: 0;
+    background: transparent;
+    cursor: pointer;
+}
+.wechat-app .wechat-header-has-contact .wechat-header-title-text {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+.wechat-app .wechat-profile-intro {
+    display: grid;
+    grid-template-columns: 64px minmax(0, 1fr) minmax(0, 36%);
+    gap: 10px;
+    align-items: center;
+    margin-bottom: 16px;
+}
+.wechat-app .wechat-profile-voice-toggle {
+    display: grid;
+    gap: 4px;
+    width: 100%;
+    min-height: 40px;
+    text-align: right;
+    padding: 6px 8px;
+    border: 1px solid #e3e6ec;
+    border-radius: 9px;
+    color: #3e527d;
+    background: #fff;
+    cursor: pointer;
+    font-size: 11px;
+}
+.wechat-app .wechat-profile-voice-toggle strong {
+    font-size: 12px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.wechat-app .wechat-profile-voice-panel { margin-bottom: 12px; }
+.wechat-app .wechat-profile-voice-status:not(:empty) { padding: 5px 2px 0; color: #576b95; font-size: 12px; }
 .wechat-app .wechat-profile-small-btn { padding:4px 7px; border:1px solid #e3e6ec; border-radius:6px; background:#fafbfc; color:#576b95; font-size:11px; cursor:pointer; }
 .wechat-app .wechat-profile-small-btn:disabled { opacity:.5; }
 .wechat-app .wechat-profile-action { width:100%; padding:12px; margin-bottom:10px; border:0; border-radius:10px; background:#07c160; color:white; font-size:14px; cursor:pointer; }
