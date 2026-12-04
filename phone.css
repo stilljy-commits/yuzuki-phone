@@ -982,6 +982,11 @@
     border-radius: inherit !important;
 }
 
+/* Data hooks become visible only when a custom desktop stylesheet opts in. */
+#phone-panel-content .phone-screen .home-screen .yzp-home-css-data {
+    display: none;
+}
+
 .phone-screen .home-screen,
 .phone-screen .home-screen * {
     box-sizing: border-box !important;
@@ -2538,6 +2543,36 @@
     min-width: 14px;
     text-align: center;
     line-height: 1.2;
+}
+
+/* 桌面角标跟随图标可见区域，避免上传缩小后的透明留白造成偏移。 */
+#phone-panel-content .phone-screen .yzp-home-app-grid > .yzp-home-app-icon > .yzp-home-app-badge {
+    visibility: hidden;
+    position: absolute !important;
+    left: var(--yzp-home-badge-left, 50%) !important;
+    top: var(--yzp-home-badge-top, 0px) !important;
+    right: auto !important;
+    bottom: auto !important;
+    width: auto !important;
+    min-width: var(--yzp-home-badge-size, 12px) !important;
+    height: var(--yzp-home-badge-size, 12px) !important;
+    margin: 0 !important;
+    padding: 0 calc(var(--yzp-home-badge-size, 12px) * .22) !important;
+    box-sizing: border-box !important;
+    display: flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    border: 0 !important;
+    border-radius: 999px !important;
+    font-size: calc(var(--yzp-home-badge-size, 12px) * .65) !important;
+    line-height: 1 !important;
+    transform: translate(-50%, -50%) !important;
+    pointer-events: none !important;
+    z-index: 4 !important;
+}
+
+#phone-panel-content .phone-screen .yzp-home-app-grid > .yzp-home-app-icon > .yzp-home-badge-positioned {
+    visibility: visible;
 }
 
 /* ========================================
@@ -4175,7 +4210,7 @@ input:checked + .toggle-slider:before {
 }
 
 /* 手机边框颜色选择器：自绘控件，避免移动端原生颜色面板失控 */
-#phone-panel-content #yzp-settings-app .yzp-frame-color-control {
+#phone-panel-content :is(#yzp-settings-app, .diary-app, .wechat-app, .music-app) .yzp-frame-color-control {
     width: auto !important;
     min-width: 0 !important;
     max-width: 132px !important;
@@ -4199,7 +4234,7 @@ input:checked + .toggle-slider:before {
     -webkit-tap-highlight-color: transparent;
 }
 
-#phone-panel-content #yzp-settings-app .yzp-frame-color-control-swatch {
+#phone-panel-content :is(#yzp-settings-app, .diary-app, .wechat-app, .music-app) .yzp-frame-color-control-swatch {
     width: 36px !important;
     height: 36px !important;
     flex: 0 0 36px !important;
@@ -4212,7 +4247,7 @@ input:checked + .toggle-slider:before {
     box-shadow: 0 1px 3px rgba(18, 24, 38, 0.08) !important;
 }
 
-#phone-panel-content #yzp-settings-app .yzp-frame-color-control-swatch::before {
+#phone-panel-content :is(#yzp-settings-app, .diary-app, .wechat-app, .music-app) .yzp-frame-color-control-swatch::before {
     content: '';
     width: 100%;
     height: 100%;
@@ -4222,7 +4257,7 @@ input:checked + .toggle-slider:before {
     box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.08);
 }
 
-#phone-panel-content #yzp-settings-app .yzp-frame-color-control-value {
+#phone-panel-content :is(#yzp-settings-app, .diary-app, .wechat-app, .music-app) .yzp-frame-color-control-value {
     width: 82px !important;
     height: 36px !important;
     flex: 0 0 82px !important;
@@ -4242,18 +4277,18 @@ input:checked + .toggle-slider:before {
     white-space: nowrap !important;
 }
 
-#phone-panel-content #yzp-settings-app .yzp-frame-color-control:hover .yzp-frame-color-control-swatch,
-#phone-panel-content #yzp-settings-app .yzp-frame-color-control:focus-visible .yzp-frame-color-control-swatch,
-#phone-panel-content #yzp-settings-app .yzp-frame-color-control:focus-visible .yzp-frame-color-control-value {
+#phone-panel-content :is(#yzp-settings-app, .diary-app, .wechat-app, .music-app) .yzp-frame-color-control:hover .yzp-frame-color-control-swatch,
+#phone-panel-content :is(#yzp-settings-app, .diary-app, .wechat-app, .music-app) .yzp-frame-color-control:focus-visible .yzp-frame-color-control-swatch,
+#phone-panel-content :is(#yzp-settings-app, .diary-app, .wechat-app, .music-app) .yzp-frame-color-control:focus-visible .yzp-frame-color-control-value {
     border-color: rgba(76, 117, 170, 0.48) !important;
 }
 
-#phone-panel-content #yzp-settings-app .yzp-frame-color-control:focus-visible {
+#phone-panel-content :is(#yzp-settings-app, .diary-app, .wechat-app, .music-app) .yzp-frame-color-control:focus-visible {
     outline: 2px solid rgba(76, 117, 170, 0.24) !important;
     outline-offset: 3px !important;
 }
 
-#phone-panel-content #yzp-settings-app .yzp-frame-color-picker-overlay {
+#phone-panel-content :is(#yzp-settings-app, .diary-app, .wechat-app, .music-app) .yzp-frame-color-picker-overlay {
     position: absolute !important;
     inset: 0 !important;
     z-index: 10060 !important;
@@ -4270,7 +4305,7 @@ input:checked + .toggle-slider:before {
     -webkit-backdrop-filter: blur(9px) !important;
 }
 
-#phone-panel-content #yzp-settings-app .yzp-frame-color-picker-dialog {
+#phone-panel-content :is(#yzp-settings-app, .diary-app, .wechat-app, .music-app) .yzp-frame-color-picker-dialog {
     width: min(100%, 336px) !important;
     max-width: 336px !important;
     max-height: calc(100% - 8px) !important;
@@ -4290,7 +4325,7 @@ input:checked + .toggle-slider:before {
     color: #18202c !important;
 }
 
-#phone-panel-content #yzp-settings-app .yzp-frame-color-picker-header {
+#phone-panel-content :is(#yzp-settings-app, .diary-app, .wechat-app, .music-app) .yzp-frame-color-picker-header {
     height: 52px !important;
     min-height: 52px !important;
     flex: 0 0 52px !important;
@@ -4303,7 +4338,7 @@ input:checked + .toggle-slider:before {
     background: rgba(255, 255, 255, 0.92) !important;
 }
 
-#phone-panel-content #yzp-settings-app .yzp-frame-color-picker-header h3 {
+#phone-panel-content :is(#yzp-settings-app, .diary-app, .wechat-app, .music-app) .yzp-frame-color-picker-header h3 {
     grid-column: 2 !important;
     min-width: 0 !important;
     margin: 0 !important;
@@ -4315,7 +4350,7 @@ input:checked + .toggle-slider:before {
     text-align: center !important;
 }
 
-#phone-panel-content #yzp-settings-app .yzp-frame-color-picker-close {
+#phone-panel-content :is(#yzp-settings-app, .diary-app, .wechat-app, .music-app) .yzp-frame-color-picker-close {
     grid-column: 3 !important;
     width: 34px !important;
     min-width: 34px !important;
@@ -4337,13 +4372,13 @@ input:checked + .toggle-slider:before {
     cursor: pointer !important;
 }
 
-#phone-panel-content #yzp-settings-app .yzp-frame-color-picker-close:hover,
-#phone-panel-content #yzp-settings-app .yzp-frame-color-picker-close:focus-visible {
+#phone-panel-content :is(#yzp-settings-app, .diary-app, .wechat-app, .music-app) .yzp-frame-color-picker-close:hover,
+#phone-panel-content :is(#yzp-settings-app, .diary-app, .wechat-app, .music-app) .yzp-frame-color-picker-close:focus-visible {
     background: #f2f4f7 !important;
     color: #111827 !important;
 }
 
-#phone-panel-content #yzp-settings-app .yzp-frame-color-picker-body {
+#phone-panel-content :is(#yzp-settings-app, .diary-app, .wechat-app, .music-app) .yzp-frame-color-picker-body {
     min-height: 0 !important;
     flex: 1 1 auto !important;
     display: flex !important;
@@ -4359,13 +4394,13 @@ input:checked + .toggle-slider:before {
     scrollbar-width: none !important;
 }
 
-#phone-panel-content #yzp-settings-app .yzp-frame-color-picker-body::-webkit-scrollbar {
+#phone-panel-content :is(#yzp-settings-app, .diary-app, .wechat-app, .music-app) .yzp-frame-color-picker-body::-webkit-scrollbar {
     width: 0 !important;
     height: 0 !important;
     display: none !important;
 }
 
-#phone-panel-content #yzp-settings-app .yzp-frame-color-field {
+#phone-panel-content :is(#yzp-settings-app, .diary-app, .wechat-app, .music-app) .yzp-frame-color-field {
     --yzp-frame-picker-hue: 0;
     position: relative !important;
     width: 100% !important;
@@ -4386,12 +4421,12 @@ input:checked + .toggle-slider:before {
     cursor: crosshair !important;
 }
 
-#phone-panel-content #yzp-settings-app .yzp-frame-color-field:focus-visible {
+#phone-panel-content :is(#yzp-settings-app, .diary-app, .wechat-app, .music-app) .yzp-frame-color-field:focus-visible {
     outline: 2px solid rgba(76, 117, 170, 0.38) !important;
     outline-offset: 2px !important;
 }
 
-#phone-panel-content #yzp-settings-app .yzp-frame-color-field-pointer {
+#phone-panel-content :is(#yzp-settings-app, .diary-app, .wechat-app, .music-app) .yzp-frame-color-field-pointer {
     position: absolute !important;
     left: 0;
     top: 100%;
@@ -4407,7 +4442,7 @@ input:checked + .toggle-slider:before {
     transform: translate(-50%, -50%) !important;
 }
 
-#phone-panel-content #yzp-settings-app .yzp-frame-color-hue-row {
+#phone-panel-content :is(#yzp-settings-app, .diary-app, .wechat-app, .music-app) .yzp-frame-color-hue-row {
     min-width: 0 !important;
     display: grid !important;
     grid-template-columns: 38px minmax(0, 1fr) 82px !important;
@@ -4415,7 +4450,7 @@ input:checked + .toggle-slider:before {
     gap: 9px !important;
 }
 
-#phone-panel-content #yzp-settings-app .yzp-frame-color-preview {
+#phone-panel-content :is(#yzp-settings-app, .diary-app, .wechat-app, .music-app) .yzp-frame-color-preview {
     width: 38px !important;
     height: 38px !important;
     display: block !important;
@@ -4426,7 +4461,7 @@ input:checked + .toggle-slider:before {
     box-shadow: 0 0 0 1px rgba(18, 24, 38, 0.14), 0 1px 3px rgba(18, 24, 38, 0.10) !important;
 }
 
-#phone-panel-content #yzp-settings-app input.yzp-frame-color-hue {
+#phone-panel-content :is(#yzp-settings-app, .diary-app, .wechat-app, .music-app) input.yzp-frame-color-hue {
     width: 100% !important;
     min-width: 0 !important;
     height: 20px !important;
@@ -4443,7 +4478,7 @@ input:checked + .toggle-slider:before {
     pointer-events: auto !important;
 }
 
-#phone-panel-content #yzp-settings-app input.yzp-frame-color-hue::-webkit-slider-runnable-track {
+#phone-panel-content :is(#yzp-settings-app, .diary-app, .wechat-app, .music-app) input.yzp-frame-color-hue::-webkit-slider-runnable-track {
     width: 100% !important;
     height: 8px !important;
     border: 1px solid rgba(18, 24, 38, 0.12) !important;
@@ -4452,7 +4487,7 @@ input:checked + .toggle-slider:before {
     box-shadow: none !important;
 }
 
-#phone-panel-content #yzp-settings-app input.yzp-frame-color-hue::-moz-range-track {
+#phone-panel-content :is(#yzp-settings-app, .diary-app, .wechat-app, .music-app) input.yzp-frame-color-hue::-moz-range-track {
     width: 100% !important;
     height: 8px !important;
     border: 1px solid rgba(18, 24, 38, 0.12) !important;
@@ -4461,7 +4496,7 @@ input:checked + .toggle-slider:before {
     box-shadow: none !important;
 }
 
-#phone-panel-content #yzp-settings-app input.yzp-frame-color-hue::-webkit-slider-thumb {
+#phone-panel-content :is(#yzp-settings-app, .diary-app, .wechat-app, .music-app) input.yzp-frame-color-hue::-webkit-slider-thumb {
     width: 19px !important;
     height: 19px !important;
     border: 2px solid #ffffff !important;
@@ -4473,7 +4508,7 @@ input:checked + .toggle-slider:before {
     box-shadow: 0 0 0 1px rgba(18, 24, 38, 0.46), 0 1px 3px rgba(18, 24, 38, 0.18) !important;
 }
 
-#phone-panel-content #yzp-settings-app input.yzp-frame-color-hue::-moz-range-thumb {
+#phone-panel-content :is(#yzp-settings-app, .diary-app, .wechat-app, .music-app) input.yzp-frame-color-hue::-moz-range-thumb {
     width: 17px !important;
     height: 17px !important;
     border: 2px solid #ffffff !important;
@@ -4482,7 +4517,7 @@ input:checked + .toggle-slider:before {
     box-shadow: 0 0 0 1px rgba(18, 24, 38, 0.46), 0 1px 3px rgba(18, 24, 38, 0.18) !important;
 }
 
-#phone-panel-content #yzp-settings-app input.yzp-frame-color-hex {
+#phone-panel-content :is(#yzp-settings-app, .diary-app, .wechat-app, .music-app) input.yzp-frame-color-hex {
     width: 82px !important;
     min-width: 82px !important;
     max-width: 82px !important;
@@ -4506,14 +4541,14 @@ input:checked + .toggle-slider:before {
     text-transform: uppercase !important;
 }
 
-#phone-panel-content #yzp-settings-app .yzp-frame-color-rgb-grid {
+#phone-panel-content :is(#yzp-settings-app, .diary-app, .wechat-app, .music-app) .yzp-frame-color-rgb-grid {
     min-width: 0 !important;
     display: grid !important;
     grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
     gap: 8px !important;
 }
 
-#phone-panel-content #yzp-settings-app .yzp-frame-color-rgb-grid label {
+#phone-panel-content :is(#yzp-settings-app, .diary-app, .wechat-app, .music-app) .yzp-frame-color-rgb-grid label {
     min-width: 0 !important;
     display: flex !important;
     align-items: center !important;
@@ -4522,7 +4557,7 @@ input:checked + .toggle-slider:before {
     color: #667085 !important;
 }
 
-#phone-panel-content #yzp-settings-app .yzp-frame-color-rgb-grid label > span {
+#phone-panel-content :is(#yzp-settings-app, .diary-app, .wechat-app, .music-app) .yzp-frame-color-rgb-grid label > span {
     width: 12px !important;
     flex: 0 0 12px !important;
     color: #667085 !important;
@@ -4532,7 +4567,7 @@ input:checked + .toggle-slider:before {
     text-align: center !important;
 }
 
-#phone-panel-content #yzp-settings-app .yzp-frame-color-rgb-grid input {
+#phone-panel-content :is(#yzp-settings-app, .diary-app, .wechat-app, .music-app) .yzp-frame-color-rgb-grid input {
     width: 100% !important;
     min-width: 0 !important;
     max-width: none !important;
@@ -4554,18 +4589,18 @@ input:checked + .toggle-slider:before {
     text-align: center !important;
 }
 
-#phone-panel-content #yzp-settings-app input.yzp-frame-color-hex:focus,
-#phone-panel-content #yzp-settings-app .yzp-frame-color-rgb-grid input:focus {
+#phone-panel-content :is(#yzp-settings-app, .diary-app, .wechat-app, .music-app) input.yzp-frame-color-hex:focus,
+#phone-panel-content :is(#yzp-settings-app, .diary-app, .wechat-app, .music-app) .yzp-frame-color-rgb-grid input:focus {
     border-color: rgba(76, 117, 170, 0.42) !important;
     box-shadow: 0 0 0 3px rgba(76, 117, 170, 0.08) !important;
 }
 
-#phone-panel-content #yzp-settings-app .yzp-frame-color-rgb-grid input::-webkit-inner-spin-button,
-#phone-panel-content #yzp-settings-app .yzp-frame-color-rgb-grid input::-webkit-outer-spin-button {
+#phone-panel-content :is(#yzp-settings-app, .diary-app, .wechat-app, .music-app) .yzp-frame-color-rgb-grid input::-webkit-inner-spin-button,
+#phone-panel-content :is(#yzp-settings-app, .diary-app, .wechat-app, .music-app) .yzp-frame-color-rgb-grid input::-webkit-outer-spin-button {
     display: none !important;
 }
 
-#phone-panel-content #yzp-settings-app .yzp-frame-color-picker-footer {
+#phone-panel-content :is(#yzp-settings-app, .diary-app, .wechat-app, .music-app) .yzp-frame-color-picker-footer {
     flex: 0 0 auto !important;
     display: grid !important;
     grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
@@ -4576,7 +4611,7 @@ input:checked + .toggle-slider:before {
     background: rgba(255, 255, 255, 0.96) !important;
 }
 
-#phone-panel-content #yzp-settings-app .yzp-frame-color-picker-footer button {
+#phone-panel-content :is(#yzp-settings-app, .diary-app, .wechat-app, .music-app) .yzp-frame-color-picker-footer button {
     width: 100% !important;
     min-width: 0 !important;
     max-width: none !important;
@@ -4592,51 +4627,51 @@ input:checked + .toggle-slider:before {
     cursor: pointer !important;
 }
 
-#phone-panel-content #yzp-settings-app .yzp-frame-color-picker-cancel {
+#phone-panel-content :is(#yzp-settings-app, .diary-app, .wechat-app, .music-app) .yzp-frame-color-picker-cancel {
     border: 1px solid rgba(18, 24, 38, 0.08) !important;
     background: #ffffff !important;
     color: #374151 !important;
 }
 
-#phone-panel-content #yzp-settings-app .yzp-frame-color-picker-confirm {
+#phone-panel-content :is(#yzp-settings-app, .diary-app, .wechat-app, .music-app) .yzp-frame-color-picker-confirm {
     border: 1px solid #a9bfdd !important;
     background: #afc5e1 !important;
     color: #203550 !important;
 }
 
-#phone-panel-content #yzp-settings-app .yzp-frame-color-picker-confirm:hover,
-#phone-panel-content #yzp-settings-app .yzp-frame-color-picker-confirm:focus-visible {
+#phone-panel-content :is(#yzp-settings-app, .diary-app, .wechat-app, .music-app) .yzp-frame-color-picker-confirm:hover,
+#phone-panel-content :is(#yzp-settings-app, .diary-app, .wechat-app, .music-app) .yzp-frame-color-picker-confirm:focus-visible {
     border-color: #91acd0 !important;
     background: #9fb8d8 !important;
 }
 
-#phone-panel-content #yzp-settings-app .yzp-frame-color-picker-confirm:disabled {
+#phone-panel-content :is(#yzp-settings-app, .diary-app, .wechat-app, .music-app) .yzp-frame-color-picker-confirm:disabled {
     cursor: wait !important;
     opacity: 0.62 !important;
 }
 
 @media (max-width: 360px) {
-    #phone-panel-content #yzp-settings-app .yzp-frame-color-control-value {
+    #phone-panel-content :is(#yzp-settings-app, .diary-app, .wechat-app, .music-app) .yzp-frame-color-control-value {
         width: 76px !important;
         flex-basis: 76px !important;
         padding: 0 5px !important;
         font-size: 10.5px !important;
     }
 
-    #phone-panel-content #yzp-settings-app .yzp-frame-color-picker-overlay {
+    #phone-panel-content :is(#yzp-settings-app, .diary-app, .wechat-app, .music-app) .yzp-frame-color-picker-overlay {
         padding: 9px !important;
     }
 
-    #phone-panel-content #yzp-settings-app .yzp-frame-color-picker-body {
+    #phone-panel-content :is(#yzp-settings-app, .diary-app, .wechat-app, .music-app) .yzp-frame-color-picker-body {
         padding: 12px !important;
     }
 
-    #phone-panel-content #yzp-settings-app .yzp-frame-color-hue-row {
+    #phone-panel-content :is(#yzp-settings-app, .diary-app, .wechat-app, .music-app) .yzp-frame-color-hue-row {
         grid-template-columns: 36px minmax(0, 1fr) 78px !important;
         gap: 7px !important;
     }
 
-    #phone-panel-content #yzp-settings-app input.yzp-frame-color-hex {
+    #phone-panel-content :is(#yzp-settings-app, .diary-app, .wechat-app, .music-app) input.yzp-frame-color-hex {
         width: 78px !important;
         min-width: 78px !important;
         max-width: 78px !important;
@@ -4838,6 +4873,17 @@ input:checked + .toggle-slider:before {
     .app-name, .home-layout-icons .yzp-home-time, .home-layout-icons .yzp-home-date
 ) {
     color: var(--phone-global-text) !important;
+    text-shadow: none !important;
+}
+
+/* 设置页折叠项图标：使用统一线性图标，并跟随全局文字颜色 */
+#phone-panel-content .phone-screen .yzp-settings-section-icon {
+    display: inline-block;
+    width: 1.25em;
+    margin-right: 4px;
+    color: var(--phone-global-text) !important;
+    font-size: 0.95em;
+    text-align: center;
     text-shadow: none !important;
 }
 
@@ -7913,10 +7959,41 @@ input:checked + .toggle-slider:before {
     -webkit-backdrop-filter: none !important;
 }
 
+/* 微信表单复用字体颜色对应的对比色毛玻璃底色，与个人资料页保持一致。 */
+#phone-panel-content .wechat-app {
+    --phone-form-background: var(--wechat-readable-surface, #ffffff);
+}
+
+/* 钱包、支付页面及还款弹窗保留黑字浅底，避免被微信自选字体配色反向影响。 */
+#phone-panel-content .wechat-app:is(
+    .wechat-wallet-ledger-page,
+    .wechat-wallet-transfer-page,
+    .wechat-payment-fixed-page,
+    .wechat-payment-compose-page
+),
+#phone-panel-content .wechat-app .wechat-wallet-repayment-overlay {
+    --phone-form-background: #ffffff;
+}
+
+#phone-panel-content .wechat-app :is(
+    input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not([type="file"]):not([type="button"]):not([type="submit"]):not([type="reset"]):not([type="image"]),
+    textarea,
+    select,
+    select option,
+    #save-user-profile
+):not(.yzp-frame-color-picker-overlay *) {
+    background: var(--phone-form-background) !important;
+}
+
+/* 颜色选择器保持自身配色，避免影响色板与颜色输入的辨识。 */
+#phone-panel-content .wechat-app .yzp-frame-color-picker-overlay {
+    --phone-form-background: #ffffff;
+}
+
 /* 2. 拯救所有表单控件 (对抗主题对裸标签 input, textarea, select 的 !important 劫持) */
-#phone-panel-content input:not(.phone-secret-input):not(.phone-worldbook-search-input):not(.honey-app *):not(.wangxiang-app *):not(.wechat-app .chat-input):not([type="checkbox"]):not([type="range"]):not([type="color"]):not(#honey-chat-input):not(#video-chat-input):not(#voice-chat-input):not(#phone-call-input),
-#phone-panel-content textarea:not(.honey-app *):not(.wangxiang-app *) {
-    background: #ffffff !important;
+#phone-panel-content input:not(.diary-app *):not(.phone-secret-input):not(.phone-worldbook-search-input):not(.honey-app *):not(.wangxiang-app *):not(.wechat-app .chat-input):not([type="checkbox"]):not([type="range"]):not([type="color"]):not(#honey-chat-input):not(#video-chat-input):not(#voice-chat-input):not(#phone-call-input),
+#phone-panel-content textarea:not(.diary-app *):not(.honey-app *):not(.wangxiang-app *) {
+    background: var(--phone-form-background, #ffffff) !important;
     background-image: none !important;
     box-shadow: none !important;
     border: 1px solid #e0e0e0 !important;
@@ -7927,8 +8004,8 @@ input:checked + .toggle-slider:before {
 }
 
 /* select 单独处理：避免和固定高度(如 30px)控件冲突导致文字被截断 */
-#phone-panel-content select:not(.honey-app *) {
-    background: #ffffff !important;
+#phone-panel-content select:not(.diary-app *):not(.honey-app *) {
+    background: var(--phone-form-background, #ffffff) !important;
     background-image: none !important;
     box-shadow: none !important;
     border: 1px solid #e0e0e0 !important;
@@ -7939,7 +8016,7 @@ input:checked + .toggle-slider:before {
     text-shadow: none !important;
 }
 
-#phone-panel-content select:not(.honey-app *) option {
+#phone-panel-content select:not(.diary-app *):not(.honey-app *) option {
     line-height: 1.35 !important;
 }
 
@@ -8864,6 +8941,370 @@ input:checked + .toggle-slider:before {
     text-align: center;
 }
 
+/* 微信线下提示词好友可见设置。 */
+#phone-panel-content .phone-screen .wechat-offline-friends-overlay {
+    position: absolute !important;
+    inset: 0 !important;
+    z-index: 1250 !important;
+    display: flex !important;
+    align-items: flex-end !important;
+    justify-content: stretch !important;
+    background: rgba(0, 0, 0, 0.28) !important;
+}
+
+#phone-panel-content .phone-screen .wechat-offline-friends-dialog {
+    width: 100% !important;
+    max-height: calc(100% - 38px) !important;
+    min-height: min(68%, 520px) !important;
+    display: flex !important;
+    flex-direction: column !important;
+    overflow: hidden !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: 0 !important;
+    border-radius: 12px 12px 0 0 !important;
+    background: #f4f4f4 !important;
+    color: #252525 !important;
+    box-shadow: 0 -4px 18px rgba(0, 0, 0, 0.16) !important;
+}
+
+#phone-panel-content .phone-screen .wechat-offline-friends-header {
+    flex: 0 0 50px !important;
+    min-height: 50px !important;
+    display: grid !important;
+    grid-template-columns: 48px minmax(0, 1fr) 54px !important;
+    align-items: center !important;
+    padding: 0 7px !important;
+    border: 0 !important;
+    border-bottom: 1px solid #dedede !important;
+    background: #ededed !important;
+}
+
+#phone-panel-content .phone-screen .wechat-offline-friends-header strong {
+    overflow: hidden !important;
+    font-size: 15px !important;
+    font-weight: 600 !important;
+    line-height: 1.3 !important;
+    text-align: center !important;
+    text-overflow: ellipsis !important;
+    white-space: nowrap !important;
+}
+
+#phone-panel-content .phone-screen .wechat-offline-friends-close,
+#phone-panel-content .phone-screen .wechat-offline-friends-done {
+    height: 36px !important;
+    min-height: 36px !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: 0 !important;
+    border-radius: 5px !important;
+    background: transparent !important;
+    box-shadow: none !important;
+    line-height: 36px !important;
+    cursor: pointer !important;
+    touch-action: manipulation !important;
+}
+
+#phone-panel-content .phone-screen .wechat-offline-friends-close {
+    width: 36px !important;
+    color: #292929 !important;
+    font-size: 17px !important;
+}
+
+#phone-panel-content .phone-screen .wechat-offline-friends-done {
+    width: 50px !important;
+    color: #078a45 !important;
+    font-size: 14px !important;
+    font-weight: 600 !important;
+}
+
+#phone-panel-content .phone-screen .wechat-offline-friends-tip {
+    flex: 0 0 auto !important;
+    padding: 11px 15px 9px !important;
+    background: #f4f4f4 !important;
+    color: #777 !important;
+    font-size: 11px !important;
+    line-height: 1.45 !important;
+}
+
+#phone-panel-content .phone-screen .wechat-offline-friends-count {
+    flex: 0 0 34px !important;
+    min-height: 34px !important;
+    display: flex !important;
+    align-items: center !important;
+    padding: 0 15px !important;
+    border-top: 1px solid #e4e4e4 !important;
+    border-bottom: 1px solid #e4e4e4 !important;
+    background: #fff !important;
+    color: #777 !important;
+    font-size: 11px !important;
+}
+
+#phone-panel-content .phone-screen .wechat-offline-friends-count span {
+    margin: 0 3px !important;
+    color: #078a45 !important;
+    font-weight: 600 !important;
+}
+
+#phone-panel-content .phone-screen .wechat-offline-friends-list {
+    flex: 1 1 auto !important;
+    min-height: 0 !important;
+    overflow-x: hidden !important;
+    overflow-y: auto !important;
+    background: #fff !important;
+    touch-action: pan-y !important;
+    overscroll-behavior: contain !important;
+    -webkit-overflow-scrolling: touch !important;
+}
+
+#phone-panel-content .phone-screen .wechat-offline-friends-row {
+    min-height: 58px !important;
+    display: grid !important;
+    grid-template-columns: 40px minmax(0, 1fr) 22px !important;
+    align-items: center !important;
+    gap: 10px !important;
+    padding: 6px 15px !important;
+    border-bottom: 1px solid #eee !important;
+    background: #fff !important;
+    cursor: pointer !important;
+    box-sizing: border-box !important;
+    touch-action: manipulation !important;
+}
+
+#phone-panel-content .phone-screen .wechat-offline-friends-row input {
+    display: none !important;
+}
+
+#phone-panel-content .phone-screen .wechat-offline-friends-avatar {
+    width: 40px !important;
+    height: 40px !important;
+    overflow: hidden !important;
+    border-radius: 6px !important;
+    background: #e8e8e8 !important;
+}
+
+#phone-panel-content .phone-screen .wechat-offline-friends-avatar img,
+#phone-panel-content .phone-screen .wechat-offline-friends-avatar .wechat-avatar {
+    width: 100% !important;
+    height: 100% !important;
+    object-fit: cover !important;
+}
+
+#phone-panel-content .phone-screen .wechat-offline-friends-identity {
+    min-width: 0 !important;
+    display: flex !important;
+    flex-direction: column !important;
+    gap: 2px !important;
+}
+
+#phone-panel-content .phone-screen .wechat-offline-friends-identity > span,
+#phone-panel-content .phone-screen .wechat-offline-friends-identity > small {
+    overflow: hidden !important;
+    text-overflow: ellipsis !important;
+    white-space: nowrap !important;
+}
+
+#phone-panel-content .phone-screen .wechat-offline-friends-identity > span {
+    color: #252525 !important;
+    font-size: 14px !important;
+    line-height: 1.3 !important;
+}
+
+#phone-panel-content .phone-screen .wechat-offline-friends-identity > small {
+    color: #929292 !important;
+    font-size: 10px !important;
+    line-height: 1.2 !important;
+}
+
+#phone-panel-content .phone-screen .wechat-offline-friends-check {
+    width: 20px !important;
+    height: 20px !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    border: 1px solid #b9b9b9 !important;
+    border-radius: 50% !important;
+    color: transparent !important;
+    font-size: 10px !important;
+}
+
+#phone-panel-content .phone-screen .wechat-offline-friends-row input:checked ~ .wechat-offline-friends-check {
+    border-color: #078a45 !important;
+    background: #078a45 !important;
+    color: #fff !important;
+}
+
+#phone-panel-content .phone-screen .wechat-offline-friends-empty {
+    padding: 42px 16px !important;
+    color: #888 !important;
+    font-size: 13px !important;
+    line-height: 1.4 !important;
+    text-align: center !important;
+}
+
+/* 正文微信好友申请：默认覆盖页面；显示在手机内时由脚本挂到 phone-screen，避免移动端裁切。 */
+#st-phone-wechat-friend-request-modal.st-phone-wechat-friend-request-modal {
+    position: fixed !important;
+    inset: 0 !important;
+    width: 100vw !important;
+    height: 100vh !important;
+    min-height: 100vh !important;
+    z-index: 2147483400 !important;
+    display: flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    padding: 20px !important;
+    box-sizing: border-box !important;
+    background: transparent !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+}
+
+#st-phone-wechat-friend-request-modal.st-phone-wechat-friend-request-modal.is-phone-hosted {
+    position: absolute !important;
+}
+
+#st-phone-wechat-friend-request-modal .st-phone-wechat-friend-request-panel {
+    width: min(340px, calc(100vw - 40px)) !important;
+    max-height: min(520px, calc(100dvh - 40px)) !important;
+    overflow: hidden !important;
+    padding: 18px 18px 16px !important;
+    border: 1px solid rgba(255, 255, 255, 0.7) !important;
+    border-radius: 18px !important;
+    box-sizing: border-box !important;
+    background: rgba(250, 250, 250, 0.97) !important;
+    color: #202020 !important;
+    box-shadow: 0 18px 55px rgba(0, 0, 0, 0.28) !important;
+}
+
+#st-phone-wechat-friend-request-modal.is-phone-hosted .st-phone-wechat-friend-request-panel {
+    width: min(340px, calc(100% - 28px)) !important;
+    max-height: calc(100% - 28px) !important;
+    overflow-y: auto !important;
+}
+
+#st-phone-wechat-friend-request-modal .st-phone-wechat-friend-request-panel {
+    overflow-y: auto !important;
+    overscroll-behavior: contain !important;
+    -webkit-overflow-scrolling: touch !important;
+}
+
+#st-phone-wechat-friend-request-modal .st-phone-wechat-friend-request-brand {
+    display: flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    gap: 7px !important;
+    color: #707070 !important;
+    font-size: 12px !important;
+    line-height: 1 !important;
+}
+
+#st-phone-wechat-friend-request-modal .st-phone-wechat-friend-request-icon {
+    color: #07c160 !important;
+    font-size: 19px !important;
+}
+
+#st-phone-wechat-friend-request-modal .st-phone-wechat-friend-request-title {
+    margin-top: 12px !important;
+    font-size: 20px !important;
+    font-weight: 650 !important;
+    line-height: 1.25 !important;
+    text-align: center !important;
+}
+
+#st-phone-wechat-friend-request-modal .st-phone-wechat-friend-request-profile {
+    display: flex !important;
+    align-items: center !important;
+    gap: 12px !important;
+    margin-top: 18px !important;
+    padding: 13px !important;
+    border-radius: 12px !important;
+    background: #ffffff !important;
+}
+
+#st-phone-wechat-friend-request-modal .st-phone-wechat-friend-request-avatar {
+    flex: 0 0 48px !important;
+    width: 48px !important;
+    height: 48px !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    border-radius: 9px !important;
+    background: #e7e7e7 !important;
+    color: #8c8c8c !important;
+    font-size: 22px !important;
+}
+
+#st-phone-wechat-friend-request-modal .st-phone-wechat-friend-request-identity {
+    min-width: 0 !important;
+    display: flex !important;
+    flex-direction: column !important;
+    gap: 5px !important;
+}
+
+#st-phone-wechat-friend-request-modal .st-phone-wechat-friend-request-identity strong {
+    overflow: hidden !important;
+    color: #1f1f1f !important;
+    font-size: 16px !important;
+    line-height: 1.2 !important;
+    text-overflow: ellipsis !important;
+    white-space: nowrap !important;
+}
+
+#st-phone-wechat-friend-request-modal .st-phone-wechat-friend-request-identity span,
+#st-phone-wechat-friend-request-modal .st-phone-wechat-friend-request-reason {
+    color: #858585 !important;
+    font-size: 12px !important;
+    line-height: 1.45 !important;
+}
+
+#st-phone-wechat-friend-request-modal .st-phone-wechat-friend-request-reason {
+    display: block !important;
+    width: 100% !important;
+    min-height: 18px !important;
+    margin-top: 12px !important;
+    padding: 0 4px !important;
+    text-align: center !important;
+    text-wrap: balance !important;
+}
+
+#st-phone-wechat-friend-request-modal .st-phone-wechat-friend-request-actions {
+    display: grid !important;
+    grid-template-columns: 1fr 1fr !important;
+    gap: 10px !important;
+    margin-top: 18px !important;
+}
+
+#st-phone-wechat-friend-request-modal .st-phone-wechat-friend-request-button {
+    min-height: 42px !important;
+    margin: 0 !important;
+    padding: 0 14px !important;
+    border: 0 !important;
+    border-radius: 9px !important;
+    box-shadow: none !important;
+    font-family: inherit !important;
+    font-size: 14px !important;
+    font-weight: 600 !important;
+    line-height: 42px !important;
+    cursor: pointer !important;
+    touch-action: manipulation !important;
+}
+
+#st-phone-wechat-friend-request-modal .st-phone-wechat-friend-request-button.is-reject {
+    background: #ececec !important;
+    color: #454545 !important;
+}
+
+#st-phone-wechat-friend-request-modal .st-phone-wechat-friend-request-button.is-accept {
+    background: #07c160 !important;
+    color: #ffffff !important;
+}
+
+#st-phone-wechat-friend-request-modal .st-phone-wechat-friend-request-button:disabled {
+    opacity: 0.55 !important;
+    cursor: default !important;
+}
+
 /* 酒馆正文中的微信零钱线上支付小票。 */
 .mes_text .st-phone-payment-receipt,
 .mes_text .st-phone-payment-receipt * {
@@ -8890,12 +9331,13 @@ input:checked + .toggle-slider:before {
 }
 
 .mes_text .st-phone-payment-receipt {
-    --st-phone-payment-receipt-paper: #fbfcff;
+    --st-phone-payment-receipt-paper: var(--phone-receipt-background, #fbfcff);
     --st-phone-payment-receipt-inline-padding: 9px;
     --st-phone-payment-receipt-qty-column: 27px;
     --st-phone-payment-receipt-price-column: 48px;
     --st-phone-payment-receipt-shadow: var(--SmartThemeShadowColor, rgba(115, 139, 205, 0.34));
-    --st-phone-payment-receipt-dot-color: color-mix(in srgb, var(--st-phone-payment-receipt-shadow) 72%, currentColor);
+    --st-phone-payment-receipt-line-color: currentColor;
+    --st-phone-payment-receipt-dot-color: var(--st-phone-payment-receipt-line-color);
     --st-phone-payment-receipt-dot-pattern: radial-gradient(circle, var(--st-phone-payment-receipt-dot-color) 0 1px, transparent 1.15px);
     --st-phone-payment-receipt-notch-top-y: 132px;
     --st-phone-payment-receipt-notch-bottom-y: calc(100% - 94px);
@@ -8925,7 +9367,7 @@ input:checked + .toggle-slider:before {
     position: absolute;
     z-index: -1;
     inset: 0;
-    border: 1px solid var(--st-phone-payment-receipt-shadow);
+    border: 1px solid var(--st-phone-payment-receipt-line-color);
     border-radius: 4px;
     background: var(--st-phone-payment-receipt-paper);
     clip-path: polygon(
@@ -8992,7 +9434,7 @@ input:checked + .toggle-slider:before {
     align-items: center;
     width: 100%;
     padding: 0 1px 7px;
-    border-bottom: 1px solid var(--st-phone-payment-receipt-shadow);
+    border-bottom: 1px solid var(--st-phone-payment-receipt-line-color);
 }
 
 .mes_text .st-phone-payment-receipt-brand::before,
@@ -9004,7 +9446,7 @@ input:checked + .toggle-slider:before {
     display: block;
     width: 18px;
     height: 18px;
-    border: 1px solid var(--st-phone-payment-receipt-shadow);
+    border: 1px solid var(--st-phone-payment-receipt-line-color);
     border-radius: 50%;
     background: transparent;
     box-sizing: border-box;
@@ -9148,7 +9590,7 @@ input:checked + .toggle-slider:before {
     width: 24px;
     height: 22px;
     flex: 0 0 24px;
-    color: var(--st-phone-payment-receipt-shadow);
+    color: inherit;
     font-size: 21px;
     line-height: 1;
 }
@@ -9208,7 +9650,7 @@ input:checked + .toggle-slider:before {
 .mes_text .st-phone-payment-receipt-item-mark {
     display: block;
     flex: 0 0 12px;
-    color: var(--st-phone-payment-receipt-shadow);
+    color: inherit;
     font-size: 10px;
     font-weight: 400;
     line-height: 1;
@@ -9370,15 +9812,15 @@ input:checked + .toggle-slider:before {
     display: block;
     width: 94%;
     height: 20px;
-    border-right: 2px solid var(--st-phone-payment-receipt-shadow);
-    border-left: 1px solid var(--st-phone-payment-receipt-shadow);
+    border-right: 2px solid var(--st-phone-payment-receipt-line-color);
+    border-left: 1px solid var(--st-phone-payment-receipt-line-color);
     background: repeating-linear-gradient(
         90deg,
-        var(--st-phone-payment-receipt-shadow) 0 1px,
+        var(--st-phone-payment-receipt-line-color) 0 1px,
         transparent 1px 3px,
-        var(--st-phone-payment-receipt-shadow) 3px 5px,
+        var(--st-phone-payment-receipt-line-color) 3px 5px,
         transparent 5px 7px,
-        var(--st-phone-payment-receipt-shadow) 7px 8px,
+        var(--st-phone-payment-receipt-line-color) 7px 8px,
         transparent 8px 11px
     );
 }
@@ -9387,7 +9829,7 @@ input:checked + .toggle-slider:before {
     display: block;
     width: 94%;
     overflow: hidden;
-    color: var(--st-phone-payment-receipt-shadow);
+    color: inherit;
     font-size: 4px;
     font-weight: 400;
     line-height: 1;
@@ -9414,7 +9856,7 @@ input:checked + .toggle-slider:before {
     display: block;
     height: 1px;
     flex: 1 1 auto;
-    background: var(--st-phone-payment-receipt-shadow);
+    background: var(--st-phone-payment-receipt-line-color);
     content: "";
 }
 
@@ -9623,6 +10065,211 @@ input:checked + .toggle-slider:before {
         max-height: 46px !important;
     }
 }
+
+
+/* 微信图片分组：切换只更新表情面板。 */
+#phone-panel-content .wechat-app .wechat-emoji-groups {
+    display: flex;
+    flex: 0 0 auto;
+    gap: 8px;
+    padding: 5px 12px;
+}
+#phone-panel-content .wechat-app .wechat-emoji-group,
+#phone-panel-content .wechat-app .wechat-emoji-move-group {
+    min-width: 0;
+    width: auto;
+    height: auto;
+    margin: 0;
+    padding: 4px 12px;
+    border: 1px solid rgba(128,128,128,.25);
+    border-radius: 12px;
+    background: transparent;
+    color: inherit;
+    font-size: 12px;
+    line-height: 1.4;
+    box-shadow: none;
+    transform: none;
+    cursor: pointer;
+}
+#phone-panel-content .wechat-app .wechat-emoji-group[aria-pressed="true"] {
+    background: rgba(7,193,96,.15);
+    border-color: #07c160;
+}
+#phone-panel-content .wechat-app .wechat-emoji-move-group {
+    align-self: flex-start;
+    margin: 3px 12px;
+}
+
+
+/* 个人资料音色折叠：独立布局、单层玻璃，避免主题压缩和展开时反复合成。 */
+#phone-panel-content .phone-screen .wechat-app .wechat-profile-edit-content {
+    display: block !important;
+    overflow-x: hidden !important;
+    overflow-y: auto !important;
+    touch-action: pan-y;
+    overscroll-behavior: contain;
+}
+#phone-panel-content .phone-screen .wechat-app .wechat-user-tts-fold {
+    display: block !important;
+    flex: 0 0 auto !important;
+    width: 100% !important;
+    height: auto !important;
+    min-height: 58px !important;
+    max-height: none !important;
+    margin: 0 0 16px !important;
+    padding: 0 !important;
+    overflow: hidden;
+    border: 1px solid var(--wechat-readable-border, rgba(0,0,0,.18));
+    border-radius: 12px;
+    box-sizing: border-box;
+    background: var(--wechat-readable-surface, #fff) !important;
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    transition: none !important;
+}
+#phone-panel-content .phone-screen .wechat-app .wechat-user-tts-toggle {
+    display: flex !important;
+    align-items: center !important;
+    justify-content: space-between !important;
+    gap: 10px;
+    flex: 0 0 auto !important;
+    width: 100% !important;
+    height: auto !important;
+    min-height: 58px !important;
+    max-height: none !important;
+    margin: 0 !important;
+    padding: 10px 12px !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    box-sizing: border-box;
+    background: transparent !important;
+    background-image: none !important;
+    box-shadow: none !important;
+    color: var(--wechat-text-color, #000) !important;
+    font-family: inherit;
+    line-height: 1.4 !important;
+    text-align: left !important;
+    appearance: none;
+    -webkit-appearance: none;
+    cursor: pointer;
+    touch-action: manipulation;
+    transform: none !important;
+    transition: none !important;
+}
+#phone-panel-content .phone-screen .wechat-app .wechat-user-tts-heading {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-width: 0;
+}
+#phone-panel-content .phone-screen .wechat-app .wechat-user-tts-title {
+    font-size: 13px;
+    font-weight: 600;
+}
+#phone-panel-content .phone-screen .wechat-app .wechat-user-tts-title i {
+    margin-right: 6px;
+}
+#phone-panel-content .phone-screen .wechat-app .wechat-user-tts-description {
+    margin-top: 3px;
+    font-size: 11px;
+    font-weight: 400;
+    white-space: normal;
+    opacity: .7;
+}
+#phone-panel-content .phone-screen .wechat-app .wechat-user-tts-arrow {
+    flex: 0 0 auto;
+    font-size: 12px;
+    transition: none;
+}
+#phone-panel-content .phone-screen .wechat-app .wechat-user-tts-fold.is-open .wechat-user-tts-arrow {
+    transform: rotate(90deg);
+}
+#phone-panel-content .phone-screen .wechat-app .wechat-user-tts-content {
+    display: block !important;
+    height: auto !important;
+    max-height: none !important;
+    padding: 0 12px 12px;
+    box-sizing: border-box;
+}
+#phone-panel-content .phone-screen .wechat-app .wechat-user-tts-content[hidden] {
+    display: none !important;
+}
+#phone-panel-content .phone-screen .wechat-app .wechat-user-tts-fold :is(button, input, select, option, textarea) {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+}
+
+
+/* 群聊邀请复用好友申请弹窗；成员仅为群内名单，不代表自动添加微信好友。 */
+#st-phone-wechat-friend-request-modal .st-phone-wechat-group-invitation-members {
+    margin-top: 12px !important;
+    font-size: 12px !important;
+    line-height: 1.6 !important;
+    color: #666 !important;
+    overflow-wrap: anywhere;
+    white-space: normal;
+}
+#st-phone-wechat-friend-request-modal .st-phone-wechat-friend-request-panel {
+    touch-action: pan-y;
+}
+
+
+/* 私聊中的入群邀请卡片，入群前不创建群聊。 */
+#phone-panel-content .wechat-app .wechat-group-invitation-card {
+    width: 240px;
+    max-width: 100%;
+    min-width: 0;
+    padding: 12px;
+    box-sizing: border-box;
+    border: 1px solid var(--wechat-readable-border, #ddd);
+    border-radius: 12px;
+    background: var(--wechat-readable-surface, #fff);
+}
+#phone-panel-content .wechat-app .wechat-group-invitation-heading {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    font-size: 14px;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+}
+#phone-panel-content .wechat-app .wechat-group-invitation-members,
+#phone-panel-content .wechat-app .wechat-group-invitation-status {
+    margin-top: 8px;
+    font-size: 11px;
+    line-height: 1.6;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    opacity: .75;
+}
+#phone-panel-content .wechat-app .wechat-group-invitation-actions {
+    display: flex;
+    gap: 8px;
+    margin-top: 10px;
+}
+#phone-panel-content .wechat-app .wechat-group-invitation-action {
+    display: block;
+    flex: 1;
+    min-width: 0;
+    width: auto;
+    height: auto;
+    min-height: 32px;
+    margin: 0;
+    padding: 6px 8px;
+    border: 1px solid var(--wechat-readable-border, #ddd);
+    border-radius: 8px;
+    background: transparent;
+    box-shadow: none;
+    font-size: 12px;
+    line-height: 1.5;
+    cursor: pointer;
+    touch-action: manipulation;
+}
+#phone-panel-content .wechat-app .wechat-group-invitation-action.is-accept {
+    border-color: #07c160;
+    background: rgba(7,193,96,.18);
+}
+
 /* 联系人资料、主动开场及语音表现 */
 .wechat-app .wechat-peer-first-bar { display:flex; justify-content:flex-end; padding:5px 10px 2px; }
 .wechat-app .wechat-peer-first-bar button { border:1px solid rgba(7,193,96,.2); border-radius:14px; padding:5px 11px; background:rgba(255,255,255,.78); color:#168b52; font-size:11px; cursor:pointer; }

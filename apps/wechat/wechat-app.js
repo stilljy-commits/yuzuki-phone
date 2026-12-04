@@ -10,13 +10,17 @@
  * Copyright (c) yuzuki. All rights reserved.
  * ======================================================== */
 // 微信APP主程序
-import { ChatView } from './chat-view.js?v=20261022-integration164';
-import { readImportantCharacterDatabase } from './character-database.js?v=20261022-integration164';
-import { ContactsView } from './contacts-view.js?v=20261022-integration164';
-import { MomentsView } from './moments-view.js?v=20261022-integration164';
-import { WechatData } from './wechat-data.js?v=20261022-integration164';
+import { ChatView } from './chat-view.js?v=20261204-integration171';
+import { ContactsView } from './contacts-view.js?v=20261204-integration171';
+import { MomentsView } from './moments-view.js?v=20261118-compose-stable-surfaces';
+import { WechatData } from './wechat-data.js?v=20261204-integration171';
+import { readImportantCharacterDatabase } from './character-database.js?v=20261204-integration171';
+import { normalizeWechatUserAvatar } from './user-avatar.js';
 import { getWalletAssetTotals, parseWalletAssetEvaluation } from './wallet-assets.js?v=20261011-wallet-credit-repayment';
-import { ImageCropper } from '../settings/image-cropper.js?v=20261022-integration164';
+import { getWechatReadablePalette } from './readable-colors.js?v=20261109-readable-glass';
+import { bindPhoneColorPickers } from '../../phone/color-picker.js';
+import { normalizePhoneHexColor } from '../../config/phone-colors.js';
+import { ImageCropper } from '../settings/image-cropper.js?v=20261204-integration171';
 import { formatWechatChatListTime } from './chat-list-time.js?v=20260717-wechat-list-time';
 import {
     DEFAULT_WECHAT_CHAT_STYLE_ID,
@@ -56,6 +60,7 @@ export class WechatApp {
         // 加载样式
         this._ensureChatCssPresetState();
         this.loadStyles();
+        this._applyWechatTextColor();
         // 应用用户自定义会话样式（气泡/头像框）
         this._applyCustomChatStyle(this._getUserCustomChatCss());
 
@@ -68,6 +73,224 @@ export class WechatApp {
                 }
             });
         }
+    }
+
+    _applyWechatTextColor(value = this.storage.get('phone-wechat-text-color')) {
+        const color = normalizePhoneHexColor(value, '#000000');
+        const palette = getWechatReadablePalette(color);
+        document.documentElement.style.setProperty('--wechat-text-color', color);
+        document.documentElement.style.setProperty('--wechat-readable-surface', palette.surface);
+        document.documentElement.style.setProperty('--wechat-readable-border', palette.border);
+        let style = document.getElementById('wechat-text-color-override');
+        if (!style) {
+            style = document.createElement('style');
+            style.id = 'wechat-text-color-override';
+            style.setAttribute('data-owner', 'yuzuki-phone');
+            document.head.appendChild(style);
+        }
+        style.textContent = `
+            #phone-panel-content .wechat-app:not(.wechat-wallet-ledger-page):not(.wechat-wallet-transfer-page):not(.wechat-payment-fixed-page):not(.wechat-payment-compose-page) {
+                --phone-global-text: var(--wechat-text-color, #000000) !important;
+                --phone-text-color: var(--wechat-text-color, #000000) !important;
+            }
+            #phone-panel-content .wechat-app:not(.wechat-wallet-ledger-page):not(.wechat-wallet-transfer-page):not(.wechat-payment-fixed-page):not(.wechat-payment-compose-page),
+            #phone-panel-content .wechat-app.wechat-app:not(.wechat-wallet-ledger-page):not(.wechat-wallet-transfer-page):not(.wechat-payment-fixed-page):not(.wechat-payment-compose-page) :not(
+                .yzp-frame-color-picker-overlay,
+                .yzp-frame-color-picker-overlay *,
+                .wechat-file-card,
+                .wechat-file-card *,
+                .message-redpacket,
+                .message-redpacket *,
+                .message-transfer,
+                .message-transfer *,
+                .wechat-redpacket-open-overlay,
+                .wechat-redpacket-open-overlay *,
+                .wechat-wallet-repayment-overlay,
+                .wechat-wallet-repayment-overlay *
+            ) {
+                color: var(--wechat-text-color, #000000) !important;
+                text-shadow: none !important;
+            }
+            #phone-panel-content .wechat-app.wechat-wallet-ledger-page,
+            #phone-panel-content .wechat-app.wechat-wallet-transfer-page {
+                --phone-global-text: #000000 !important;
+                --phone-text-color: #000000 !important;
+                color: #000000 !important;
+                text-shadow: none !important;
+            }
+            #phone-panel-content .wechat-app.wechat-wallet-ledger-page *:not(i):not(svg):not(path),
+            #phone-panel-content .wechat-app.wechat-wallet-transfer-page *:not(i):not(svg):not(path) {
+                color: #000000 !important;
+                text-shadow: none !important;
+            }
+            #phone-panel-content .wechat-app.wechat-wallet-ledger-page :is(
+                .wechat-wallet-shortcut-icon,
+                .wechat-wallet-account-logo,
+                .wechat-wallet-ledger-icon
+            ),
+            #phone-panel-content .wechat-app.wechat-wallet-transfer-page .wechat-wallet-account-logo {
+                color: #ffffff !important;
+            }
+            #phone-panel-content .wechat-app.wechat-wallet-ledger-page .wechat-wallet-ledger-stat-icon {
+                color: #5b6b59 !important;
+            }
+            #phone-panel-content .wechat-app.wechat-wallet-ledger-page .wechat-wallet-hero-emblem > span {
+                color: #8da287 !important;
+            }
+            #phone-panel-content .wechat-app .wechat-file-card,
+            #phone-panel-content .wechat-app .wechat-file-card-title,
+            #phone-panel-content .wechat-app .wechat-file-card .wechat-forward-record-footer,
+            #phone-panel-content .wechat-app .wechat-file-card .wechat-forward-record-footer span {
+                color: #000000 !important;
+                -webkit-text-fill-color: #000000 !important;
+                text-shadow: none !important;
+            }
+            #phone-panel-content .wechat-app .wechat-file-card .wechat-file-card-icon {
+                color: #ffffff !important;
+                -webkit-text-fill-color: #ffffff !important;
+            }
+            #phone-panel-content .wechat-app.wechat-payment-fixed-page,
+            #phone-panel-content .wechat-app.wechat-payment-compose-page {
+                --phone-global-text: #000000 !important;
+                --phone-text-color: #000000 !important;
+                color: #000000 !important;
+                text-shadow: none !important;
+            }
+            #phone-panel-content .wechat-app.wechat-payment-fixed-page *:not(i):not(svg):not(path) {
+                color: #000000 !important;
+                -webkit-text-fill-color: #000000 !important;
+                text-shadow: none !important;
+            }
+            #phone-panel-content .wechat-app.wechat-redpacket-detail-page #back-from-rp-detail,
+            #phone-panel-content .wechat-app.wechat-redpacket-detail-page #back-from-rp-detail i,
+            #phone-panel-content .wechat-app.wechat-transfer-detail-page .wechat-transfer-status-icon.is-received,
+            #phone-panel-content .wechat-app.wechat-transfer-detail-page .wechat-transfer-status-icon.is-received i,
+            #phone-panel-content .wechat-app.wechat-transfer-detail-page .wechat-transfer-status-icon.is-refunded,
+            #phone-panel-content .wechat-app.wechat-transfer-detail-page .wechat-transfer-status-icon.is-refunded i {
+                color: #ffffff !important;
+                -webkit-text-fill-color: #ffffff !important;
+            }
+            #phone-panel-content .wechat-app.wechat-transfer-detail-page .wechat-transfer-receive-button {
+                color: #ffffff !important;
+                -webkit-text-fill-color: #ffffff !important;
+            }
+            #phone-panel-content .wechat-app.wechat-transfer-detail-page .wechat-transfer-status-icon.is-pending,
+            #phone-panel-content .wechat-app.wechat-transfer-detail-page .wechat-transfer-status-icon.is-pending i {
+                color: #21aef3 !important;
+                -webkit-text-fill-color: #21aef3 !important;
+            }
+            #phone-panel-content .wechat-app.wechat-readable-settings {
+                --phone-form-background: var(--wechat-readable-surface) !important;
+            }
+            #phone-panel-content .wechat-readable-settings #wechat-text-color-trigger .yzp-frame-color-control-value,
+            #phone-panel-content .wechat-app.wechat-readable-settings .wechat-header,
+            #phone-panel-content .wechat-app.wechat-readable-settings :is(
+                button:not(.yzp-frame-color-control):not(.wechat-back-btn), input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not([type="file"]),
+                textarea, select, option, .phone-prompt-fold, .phone-prompt-fold-header,
+                .yzp-frame-color-control-value
+            ):not(.yzp-frame-color-picker-overlay, .yzp-frame-color-picker-overlay *, .wechat-user-tts-fold, .wechat-user-tts-fold *) {
+                background: var(--wechat-readable-surface) !important;
+                border-color: var(--wechat-readable-border) !important;
+                color: var(--wechat-text-color, #000000) !important;
+                -webkit-text-fill-color: var(--wechat-text-color, #000000) !important;
+                backdrop-filter: blur(18px) saturate(135%) !important;
+                -webkit-backdrop-filter: blur(18px) saturate(135%) !important;
+            }
+            #phone-panel-content .wechat-app.wechat-readable-settings button.wechat-back-btn {
+                background: transparent !important;
+                background-image: none !important;
+                border: 0 !important;
+                border-radius: 0 !important;
+                box-shadow: none !important;
+                backdrop-filter: none !important;
+                -webkit-backdrop-filter: none !important;
+            }
+            #phone-panel-content .wechat-app.wechat-readable-settings :is(div, section, article, label)[style*="background: #fff"],
+            #phone-panel-content .wechat-app.wechat-readable-settings :is(div, section, article, label)[style*="background:#fff"],
+            #phone-panel-content .wechat-app.wechat-readable-settings :is(div, section, article, label)[style*="background: #fafafa"],
+            #phone-panel-content .wechat-app.wechat-readable-settings :is(div, section, article, label)[style*="background:#fafafa"],
+            #phone-panel-content .wechat-app.wechat-readable-settings :is(div, section, article, label)[style*="background: #f9f9f9"],
+            #phone-panel-content .wechat-app.wechat-readable-settings :is(div, section, article, label)[style*="background:#f9f9f9"],
+            #phone-panel-content .wechat-app.wechat-readable-settings :is(div, section, article, label)[style*="background: #f7f7f7"],
+            #phone-panel-content .wechat-app.wechat-readable-settings :is(div, section, article, label)[style*="background:#f7f7f7"],
+            #phone-panel-content .wechat-app.wechat-readable-settings :is(div, section, article, label)[style*="background: #f5f5f5"],
+            #phone-panel-content .wechat-app.wechat-readable-settings :is(div, section, article, label)[style*="background:#f5f5f5"],
+            #phone-panel-content .wechat-app.wechat-readable-settings :is(div, section, article, label)[style*="background: #f2f2f7"],
+            #phone-panel-content .wechat-app.wechat-readable-settings :is(div, section, article, label)[style*="background:#f2f2f7"],
+            #phone-panel-content .wechat-app.wechat-readable-settings :is(div, section, article, label)[style*="background: #f0f0f0"],
+            #phone-panel-content .wechat-app.wechat-readable-settings :is(div, section, article, label)[style*="background:#f0f0f0"],
+            #phone-panel-content .wechat-app.wechat-readable-settings :is(div, section, article, label)[style*="background: #ededed"],
+            #phone-panel-content .wechat-app.wechat-readable-settings :is(div, section, article, label)[style*="background:#ededed"],
+            #phone-panel-content .wechat-app.wechat-readable-settings :is(div, section, article, label)[style*="background: rgba(255,255,255"],
+            #phone-panel-content .wechat-app.wechat-readable-settings :is(div, section, article, label)[style*="background: rgba(255, 255, 255"] {
+                background: var(--wechat-readable-surface) !important;
+                border-color: var(--wechat-readable-border) !important;
+                backdrop-filter: blur(18px) saturate(135%) !important;
+                -webkit-backdrop-filter: blur(18px) saturate(135%) !important;
+            }
+            #phone-panel-content .wechat-app input::placeholder,
+            #phone-panel-content .wechat-app textarea::placeholder {
+                color: var(--wechat-text-color, #000000) !important;
+                opacity: 0.55;
+            }
+            #phone-panel-content .wechat-app.wechat-readable-settings input::placeholder,
+            #phone-panel-content .wechat-app.wechat-readable-settings textarea::placeholder {
+                opacity: 1;
+            }
+            #phone-panel-content .wechat-app .moments-page :is(
+                .moment-action-btn,
+                .action-popup,
+                .moment-interactions,
+                .inline-comment-box,
+                .inline-comment-input
+            ) {
+                background: var(--wechat-readable-surface) !important;
+                border-color: var(--wechat-readable-border) !important;
+                backdrop-filter: blur(10px);
+                -webkit-backdrop-filter: blur(10px);
+            }
+            #phone-panel-content .wechat-app .moments-page :is(
+                .interaction-likes,
+                .action-popup-btn:first-child
+            ) {
+                border-color: var(--wechat-readable-border) !important;
+            }
+            /* 发圈编辑时避免标题、内容和控件的多层背景采样随光标刷新。 */
+            #phone-panel-content .wechat-app#wechat-moment-compose-page,
+            #phone-panel-content .wechat-app#wechat-moment-compose-page :is(
+                .wechat-header, .wechat-content, button, input, textarea, label
+            ) {
+                backdrop-filter: none !important;
+                -webkit-backdrop-filter: none !important;
+                box-shadow: none !important;
+            }
+            #phone-panel-content .wechat-app.wechat-moment-compose-page :is(.wechat-header, #moment-text-input) {
+                transition: none !important;
+                animation: none !important;
+            }
+            /* 通话双方文字、翻译及通话记录共用随微信字体调整的对比底色。 */
+            #phone-panel-content .phone-screen .wechat-app :is(
+                .call-msg-bubble,
+                .wechat-call-spoken-bubble,
+                .wechat-call-translation-target
+            ) {
+                background: var(--wechat-readable-surface) !important;
+                border: 1px solid var(--wechat-readable-border) !important;
+                color: var(--wechat-text-color, #000000) !important;
+                -webkit-text-fill-color: var(--wechat-text-color, #000000) !important;
+                box-sizing: border-box;
+            }
+            #phone-panel-content .wechat-app .wechat-voice-transcript {
+                background: var(--wechat-readable-surface) !important;
+                border: 1px solid var(--wechat-readable-border) !important;
+                color: var(--wechat-text-color, #000000) !important;
+                -webkit-text-fill-color: var(--wechat-text-color, #000000) !important;
+                box-shadow: 0 1px 3px rgba(0, 0, 0, 0.10) !important;
+                backdrop-filter: blur(14px) saturate(130%) !important;
+                -webkit-backdrop-filter: blur(14px) saturate(130%) !important;
+            }
+        `;
+        return color;
     }
 
     // 🔥 处理滑动返回（智能模拟点击原生返回按钮）
@@ -234,13 +457,15 @@ export class WechatApp {
             styleTag.id = 'wechat-custom-chat-style';
             document.head.appendChild(styleTag);
         }
-        styleTag.textContent = String(cssText || '');
+        const nextCss = String(cssText || '');
+        if (styleTag.textContent !== nextCss) styleTag.textContent = nextCss;
     }
 
     loadStyles() {
         if (!document.getElementById('wechat-styles')) {
             const style = document.createElement('style');
             style.id = 'wechat-styles';
+            style.setAttribute('data-owner', 'yuzuki-phone');
             style.textContent = `
 /* ========================================
    微信APP完整样式 - 高仿版
@@ -1920,6 +2145,277 @@ export class WechatApp {
     font-size: 18px;
 }
 
+#phone-panel-content .wechat-message-selection-bar {
+    justify-content: space-evenly;
+    gap: 4px;
+}
+
+#phone-panel-content .wechat-forward-overlay {
+    position: absolute;
+    inset: 0;
+    z-index: 2000;
+    background: rgba(0,0,0,.4);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+    box-sizing: border-box;
+}
+#phone-panel-content .wechat-forward-dialog {
+    width: 100%;
+    max-width: 380px;
+    max-height: 85%;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    background: #fff;
+    color: #222;
+    border-radius: 12px;
+    padding: 20px 18px 16px;
+    box-sizing: border-box;
+    gap: 12px;
+}
+#phone-panel-content .wechat-forward-heading { font-size: 16px; font-weight: 600; line-height: 1.4; }
+#phone-panel-content .wechat-forward-preview {
+    white-space: pre-wrap;
+    overflow: auto;
+    max-height: min(100px, 16vh);
+    flex-shrink: 0;
+    background: #f7f7f7;
+    padding: 10px;
+    border-radius: 8px;
+    font-size: 12px;
+    overflow-wrap: anywhere;
+    touch-action: pan-y;
+    overscroll-behavior: contain;
+}
+#phone-panel-content .wechat-forward-section-title {
+    border-top: 1px solid #e8e8e8;
+    padding-top: 14px;
+    font-size: 13px;
+    font-weight: 500;
+    line-height: 1.4;
+    flex-shrink: 0;
+}
+#phone-panel-content .wechat-forward-list {
+    overflow-y: auto;
+    min-height: 0;
+    margin: -4px -6px 0;
+    touch-action: pan-y;
+    overscroll-behavior: contain;
+}
+#phone-panel-content .wechat-forward-dialog button {
+    appearance: none;
+    transform: none;
+    margin: 0;
+    min-height: 40px;
+    height: auto;
+    border: 0;
+    border-radius: 8px;
+    padding: 10px;
+    background: #f4f4f4;
+    color: #222;
+    font-size: 13px;
+    line-height: 1.4;
+    cursor: pointer;
+    box-shadow: none;
+}
+#phone-panel-content .wechat-forward-list .wechat-forward-target {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    width: 100%;
+    min-height: 62px;
+    padding: 10px 6px;
+    background: transparent;
+    border-radius: 0;
+    text-align: left;
+}
+#phone-panel-content .wechat-forward-target::after {
+    content: '';
+    position: absolute;
+    bottom: 0;
+    left: 58px;
+    right: 6px;
+    height: 1px;
+    background: #ededed;
+}
+#phone-panel-content .wechat-forward-target:last-child::after { display: none; }
+#phone-panel-content .wechat-forward-target.is-selected { background: #f0f8f2; }
+#phone-panel-content .wechat-forward-avatar {
+    display: block;
+    width: 40px;
+    height: 40px;
+    flex: 0 0 40px;
+    border-radius: 5px;
+    overflow: hidden;
+    background: #eee;
+    font-size: 18px;
+}
+#phone-panel-content .wechat-forward-avatar img { width: 100%; height: 100%; object-fit: cover; }
+#phone-panel-content .wechat-forward-name {
+    min-width: 0;
+    flex: 1;
+    color: #191919;
+    font-size: 15px;
+    line-height: 1.5;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+#phone-panel-content .wechat-forward-check {
+    flex: 0 0 22px;
+    width: 22px;
+    height: 22px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: #07a95a;
+    visibility: hidden;
+}
+#phone-panel-content .wechat-forward-check svg {
+    display: block;
+    width: 22px;
+    height: 22px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2.5;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    transform: none;
+}
+#phone-panel-content .wechat-forward-target.is-selected .wechat-forward-check { visibility: visible; }
+#phone-panel-content .wechat-forward-empty { color: #888; font-size: 13px; padding: 12px 6px; }
+#phone-panel-content .wechat-forward-actions { display: flex; gap: 10px; flex-shrink: 0; border-top: 1px solid #e8e8e8; padding-top: 14px; }
+#phone-panel-content .wechat-forward-actions button { flex: 1; }
+#phone-panel-content .wechat-forward-actions button[data-action="send"] { background: #07a95a; color: white; }
+#phone-panel-content .wechat-forward-actions button:disabled { opacity: .4; cursor: default; }
+
+#phone-panel-content .wechat-forward-record-card {
+    width: 228px;
+    max-width: 100%;
+    box-sizing: border-box;
+    background: #fff;
+    border: 1px solid #e8e8e8;
+    border-radius: 8px;
+    overflow: hidden;
+    color: #191919;
+    text-align: left;
+    cursor: pointer;
+}
+#phone-panel-content .wechat-forward-record-card:focus-visible { outline: 2px solid #07a95a; outline-offset: 2px; }
+#phone-panel-content .wechat-forward-record-title {
+    padding: 12px 12px 0;
+    font-size: 14px;
+    font-weight: 500;
+    line-height: 1.5;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+#phone-panel-content .wechat-forward-record-summary {
+    margin: 6px 12px 12px;
+    font-size: 12px;
+    line-height: 1.6;
+    color: #888;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    display: -webkit-box;
+    -webkit-line-clamp: 3;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    max-height: 4.8em;
+}
+#phone-panel-content .wechat-forward-record-footer {
+    display: flex;
+    justify-content: space-between;
+    border-top: 1px solid #eee;
+    padding: 7px 12px;
+    color: #999;
+    font-size: 10px;
+    line-height: 1.4;
+}
+#phone-panel-content .wechat-forward-record-dialog { height: 75%; }
+#phone-panel-content .wechat-forward-record-dialog .wechat-forward-heading { overflow-wrap: anywhere; }
+#phone-panel-content .wechat-forward-record-body {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 12px;
+    border-radius: 8px;
+    background: #f7f7f7;
+    color: #333;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    font-size: 13px;
+    line-height: 1.75;
+    touch-action: pan-y;
+    overscroll-behavior: contain;
+}
+#phone-panel-content .wechat-forward-record-body.wechat-forward-record-structured {
+    white-space: normal;
+    background: #fff;
+    padding: 0;
+}
+#phone-panel-content .wechat-forward-record-entry {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 14px 0;
+}
+#phone-panel-content .wechat-forward-record-entry .wechat-forward-avatar {
+    width: 32px;
+    height: 32px;
+    flex-basis: 32px;
+}
+#phone-panel-content .wechat-forward-record-entry-main {
+    flex: 1;
+    min-width: 0;
+    padding-bottom: 14px;
+    border-bottom: 1px solid #ededed;
+}
+#phone-panel-content .wechat-forward-record-entry:last-child .wechat-forward-record-entry-main { border-bottom: none; }
+#phone-panel-content .wechat-forward-record-entry-header {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: baseline;
+    column-gap: 8px;
+    row-gap: 2px;
+    color: #999;
+    font-size: 11px;
+    line-height: 1.5;
+    margin-bottom: 5px;
+}
+#phone-panel-content .wechat-forward-record-sender { overflow-wrap: anywhere; }
+#phone-panel-content .wechat-forward-record-time { white-space: nowrap; font-size: 10px; margin-left: auto; }
+#phone-panel-content .wechat-forward-record-entry-text { white-space: pre-wrap; color: #191919; line-height: 1.7; overflow-wrap: anywhere; }
+#phone-panel-content .wechat-file-card-main { display: flex; align-items: center; gap: 14px; padding: 18px 12px; min-height: 44px; }
+#phone-panel-content .wechat-file-card,
+#phone-panel-content .wechat-file-card-title,
+#phone-panel-content .wechat-file-card .wechat-forward-record-footer,
+#phone-panel-content .wechat-file-card .wechat-forward-record-footer span { color: #000 !important; -webkit-text-fill-color: #000 !important; text-shadow: none !important; }
+#phone-panel-content .wechat-file-card-title { flex: 1; min-width: 0; font-size: 14px; line-height: 1.5; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+#phone-panel-content .wechat-file-card-icon { display: flex; align-items: center; justify-content: center; width: 42px; height: 48px; flex-shrink: 0; border-radius: 5px; background: #f6aa42; color: #fff; font-family: Arial, sans-serif; font-size: 12px; font-weight: 700; line-height: 1; letter-spacing: 0; }
+#phone-panel-content .wechat-file-card .wechat-file-card-icon { color: #fff !important; -webkit-text-fill-color: #fff !important; }
+#phone-panel-content .wechat-file-card-icon.is-word { background: #3478ce; font-size: 25px; }
+#phone-panel-content .wechat-file-card-icon.is-excel { background: #2b9662; font-size: 25px; }
+#phone-panel-content .wechat-file-card-icon.is-powerpoint { background: #dc7145; font-size: 25px; }
+#phone-panel-content .wechat-file-card-icon.is-pdf { background: #db5757; }
+#phone-panel-content .wechat-file-compose-hint { font-size: 11px; color: #888; line-height: 1.5; }
+#phone-panel-content .wechat-file-compose-label { display: flex; flex-direction: column; gap: 6px; min-height: 0; color: #666; font-size: 12px; }
+#phone-panel-content .wechat-file-compose-dialog input,
+#phone-panel-content .wechat-file-compose-dialog textarea {
+    width: 100%; box-sizing: border-box; margin: 0; padding: 10px; border: 1px solid #e5e5e5; border-radius: 6px;
+    background: #f7f7f7; color: #191919; font: inherit; font-size: 14px; line-height: 1.6; box-shadow: none;
+}
+#phone-panel-content .wechat-file-compose-dialog .wechat-file-text-input {
+    height: 180px; min-height: 70px; max-height: 30vh; resize: vertical;
+    touch-action: pan-y; overscroll-behavior: contain;
+}
+#phone-panel-content .wechat-file-compose-error { color: #b23a32; font-size: 12px; }
+
 /* 特殊消息类型 */
 .message-image {
     max-width: 100%;
@@ -2287,6 +2783,25 @@ export class WechatApp {
     display: none;
 }
 
+#phone-panel-content .phone-screen .wechat-app .chat-input-area:has(.wechat-emoji-panel-expanded) {
+    height: 70%;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    box-sizing: border-box;
+}
+
+#phone-panel-content .phone-screen .wechat-app .wechat-emoji-panel-expanded {
+    flex: 1;
+    min-height: 0;
+    max-height: none;
+    overscroll-behavior: contain;
+}
+
+#phone-panel-content .phone-screen .wechat-app .chat-input-area:has(.wechat-emoji-panel-expanded) > :not(.emoji-panel) {
+    flex-shrink: 0;
+}
+
 .wechat-app .emoji-scroll {
     flex: 1;
     min-height: 0;
@@ -2502,9 +3017,47 @@ export class WechatApp {
 }
 
 #phone-panel-content .phone-screen .wechat-app .custom-emoji-item img {
+    width: 56px;
+    height: 56px;
+    object-fit: contain;
+    border-radius: 8px;
+    flex-shrink: 0;
+}
+
+#phone-panel-content .phone-screen .wechat-app .custom-emoji-item {
     width: 100%;
-    height: 100%;
-    object-fit: cover;
+    height: auto;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    overflow: visible;
+}
+
+#phone-panel-content .phone-screen .wechat-app .wechat-custom-emoji-name {
+    display: block;
+    width: 100%;
+    min-width: 0;
+    min-height: 28px;
+    margin: 0;
+    padding: 2px;
+    border: 0;
+    border-radius: 4px;
+    background: transparent;
+    color: var(--wechat-text-primary, #333) !important;
+    font-family: inherit;
+    font-size: 11px;
+    line-height: 14px;
+    text-align: center;
+    overflow-wrap: anywhere;
+    cursor: pointer;
+    touch-action: manipulation;
+}
+
+#phone-panel-content .phone-screen .wechat-app .wechat-custom-emoji-name:disabled {
+    opacity: 0.65;
+    pointer-events: none;
 }
 
 .wechat-app .custom-emoji-item.is-broken {
@@ -3315,6 +3868,26 @@ export class WechatApp {
     font-weight: 500;
 }
 
+.wechat-app .contact-item.is-offline-prompt-hidden {
+    opacity: 0.58;
+}
+
+.wechat-app .contact-item.is-offline-prompt-hidden:active {
+    opacity: 0.72;
+}
+
+.wechat-app .wechat-contact-offline-hidden-mark {
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 18px;
+    margin-right: 16px;
+    color: #777;
+    font-size: 11px;
+    line-height: 1;
+}
+
 .letter-index {
     position: absolute;
     right: 2px;
@@ -4068,6 +4641,233 @@ export class WechatApp {
 }
 
 /* ========================================
+   红包开启互动层 / 转账详情
+   ======================================== */
+#phone-panel-content .phone-screen .wechat-redpacket-open-overlay {
+    position: absolute;
+    inset: 0;
+    z-index: 1200;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+}
+
+#phone-panel-content .phone-screen .wechat-redpacket-open-backdrop {
+    position: absolute;
+    inset: 0;
+    background: rgba(255, 255, 255, 0.78);
+    backdrop-filter: blur(3px);
+    -webkit-backdrop-filter: blur(3px);
+}
+
+#phone-panel-content .phone-screen .wechat-redpacket-open-dialog {
+    position: relative;
+    z-index: 1;
+    width: min(76%, 286px);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+}
+
+#phone-panel-content .phone-screen .wechat-redpacket-open-card {
+    position: relative;
+    width: 100%;
+    min-height: 390px;
+    box-sizing: border-box;
+    padding: 76px 22px 40px;
+    overflow: hidden;
+    border-radius: 10px;
+    background: #f75b4f;
+    color: #f8dfae;
+    text-align: center;
+    box-shadow: 0 12px 32px rgba(98, 24, 17, 0.26);
+}
+
+#phone-panel-content .phone-screen .wechat-redpacket-open-card::after {
+    content: '';
+    position: absolute;
+    left: -12%;
+    right: -12%;
+    bottom: 70px;
+    height: 145px;
+    border-radius: 0 0 50% 50%;
+    border-bottom: 1px solid rgba(127, 37, 28, 0.22);
+    box-shadow: 0 8px 10px rgba(127, 37, 28, 0.13);
+    pointer-events: none;
+}
+
+#phone-panel-content .phone-screen .wechat-redpacket-open-avatar {
+    width: 34px;
+    height: 34px;
+    margin: 0 auto 10px;
+    overflow: hidden;
+    border-radius: 5px;
+    background: rgba(255, 255, 255, 0.85);
+}
+
+#phone-panel-content .phone-screen .wechat-redpacket-open-avatar img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+
+#phone-panel-content .phone-screen .wechat-redpacket-open-sender {
+    font-size: 13px;
+    color: #f8dfae;
+}
+
+#phone-panel-content .phone-screen .wechat-redpacket-open-wish {
+    margin-top: 12px;
+    font-size: 20px;
+    line-height: 1.4;
+    color: #f8dfae;
+}
+
+#phone-panel-content .phone-screen .wechat-redpacket-open-button {
+    position: absolute;
+    z-index: 2;
+    left: 50%;
+    bottom: 37px;
+    width: 76px;
+    height: 76px;
+    transform: translateX(-50%);
+    border: 0;
+    border-radius: 50%;
+    background: #f1d29a;
+    color: #5e5545;
+    font-family: serif;
+    font-size: 31px;
+    box-shadow: 0 3px 8px rgba(83, 40, 13, 0.35);
+    cursor: pointer;
+    transition: transform 0.25s ease;
+}
+
+#phone-panel-content .phone-screen .wechat-redpacket-open-overlay.is-opening .wechat-redpacket-open-button {
+    transform: translateX(-50%) rotateY(180deg) scale(0.92);
+}
+
+#phone-panel-content .phone-screen .wechat-redpacket-open-close {
+    width: 44px;
+    height: 44px;
+    margin-top: 26px;
+    border: 2px solid #d7a840;
+    border-radius: 50%;
+    background: rgba(255, 255, 255, 0.4);
+    color: #d7a840;
+    font-size: 22px;
+    cursor: pointer;
+}
+
+#phone-panel-content .phone-screen .wechat-transfer-detail-page,
+#phone-panel-content .phone-screen .wechat-transfer-detail-view {
+    background: #fff;
+    color: #000;
+}
+
+#phone-panel-content .phone-screen .wechat-transfer-detail-view {
+    position: absolute;
+    inset: 0;
+    z-index: 10;
+    display: flex;
+    flex-direction: column;
+}
+
+#phone-panel-content .phone-screen .wechat-transfer-detail-main {
+    padding: 50px 16px 0;
+    text-align: center;
+}
+
+#phone-panel-content .phone-screen .wechat-transfer-status-icon {
+    width: 48px;
+    height: 48px;
+    margin: 0 auto 20px;
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: #07c160;
+    color: #fff;
+    font-size: 22px;
+}
+
+#phone-panel-content .phone-screen .wechat-transfer-status-icon.is-pending {
+    background: transparent;
+    color: #21aef3;
+    border: 3px solid #21aef3;
+}
+
+#phone-panel-content .phone-screen .wechat-transfer-status-icon.is-refunded {
+    background: #8a8a8a;
+}
+
+#phone-panel-content .phone-screen .wechat-transfer-status-title {
+    margin-bottom: 12px;
+    color: #000;
+    font-size: 16px;
+}
+
+#phone-panel-content .phone-screen .wechat-transfer-detail-amount {
+    margin-bottom: 7px;
+    color: #000;
+    font-size: 37px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+}
+
+#phone-panel-content .phone-screen .wechat-transfer-balance-label {
+    min-height: 18px;
+    margin-bottom: 22px;
+    color: #62769a;
+    font-size: 12px;
+}
+
+#phone-panel-content .phone-screen .wechat-transfer-pending-actions {
+    margin-top: auto;
+    padding: 0 38px 54px;
+    text-align: center;
+}
+
+#phone-panel-content .phone-screen .wechat-transfer-receive-button {
+    width: 100%;
+    height: 48px;
+    border: 0;
+    border-radius: 8px;
+    background: #07c160;
+    color: #fff;
+    font-size: 16px;
+    font-weight: 500;
+    cursor: pointer;
+}
+
+#phone-panel-content .phone-screen .wechat-transfer-receive-button:disabled {
+    opacity: 0.55;
+}
+
+#phone-panel-content .phone-screen .wechat-transfer-refund-hint {
+    margin-top: 18px;
+    color: #858585;
+    font-size: 11px;
+}
+
+#phone-panel-content .phone-screen .wechat-transfer-refund-button {
+    padding: 0 2px;
+    border: 0;
+    background: transparent;
+    color: #62769a;
+    font: inherit;
+    cursor: pointer;
+}
+
+#phone-panel-content .phone-screen .wechat-transfer-detail-footer {
+    margin-top: auto;
+    padding-bottom: 32px;
+    color: #62769a;
+    font-size: 12px;
+    text-align: center;
+}
+
+/* ========================================
    微信钱包
    ======================================== */
 #phone-panel-content .phone-screen .wechat-app.wechat-wallet-ledger-page {
@@ -4538,14 +5338,27 @@ export class WechatApp {
 }
 
 #phone-panel-content .phone-screen .wechat-wallet-savings-row {
+    appearance: none;
+    -webkit-appearance: none;
+    width: 100%;
     min-height: 72px;
     padding: 10px;
     display: grid;
-    grid-template-columns: 38px minmax(0, 1fr) auto;
+    grid-template-columns: 38px minmax(0, 1fr) auto 10px;
     gap: 9px;
     align-items: center;
+    border: 0;
     border-bottom: 1px solid #eef0ed;
+    background: #fff;
+    color: inherit;
+    font: inherit;
+    text-align: left;
     box-sizing: border-box;
+    cursor: pointer;
+}
+
+#phone-panel-content .phone-screen .wechat-wallet-savings-row:active {
+    background: #f7f9f6;
 }
 
 #phone-panel-content .phone-screen .wechat-wallet-savings-row:last-child,
@@ -4607,6 +5420,227 @@ export class WechatApp {
 
 #phone-panel-content .phone-screen .wechat-wallet-savings-balance.is-compact {
     font-size: 11px;
+}
+
+#phone-panel-content .phone-screen .wechat-wallet-savings-chevron {
+    color: #a8ada7;
+    font-size: 9px;
+}
+
+#phone-panel-content .phone-screen .wechat-wallet-transfer-page {
+    height: 100%;
+    min-height: 0;
+    background: #f4f6f2;
+    color: #242924;
+}
+
+#phone-panel-content .phone-screen .wechat-wallet-transfer-scroll {
+    height: 100%;
+    min-height: 0;
+    overflow-y: auto;
+    touch-action: pan-y;
+    overscroll-behavior: contain;
+    scrollbar-width: none;
+}
+
+#phone-panel-content .phone-screen .wechat-wallet-transfer-scroll::-webkit-scrollbar {
+    display: none;
+}
+
+#phone-panel-content .phone-screen .wechat-wallet-transfer-nav {
+    min-height: 62px;
+    padding: 22px 12px 6px;
+    display: grid;
+    grid-template-columns: 34px minmax(0, 1fr) 34px;
+    align-items: center;
+    box-sizing: border-box;
+    background: #fff;
+    border-bottom: 1px solid #e8ebe6;
+}
+
+#phone-panel-content .phone-screen .wechat-wallet-transfer-back {
+    width: 34px;
+    height: 34px;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: transparent;
+    color: #282d29;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+}
+
+#phone-panel-content .phone-screen .wechat-wallet-transfer-title {
+    text-align: center;
+    font-size: 16px;
+    font-weight: 650;
+}
+
+#phone-panel-content .phone-screen .wechat-wallet-transfer-body {
+    padding: 14px 12px 24px;
+}
+
+#phone-panel-content .phone-screen .wechat-wallet-transfer-account {
+    padding: 14px;
+    display: grid;
+    grid-template-columns: 42px minmax(0, 1fr) auto;
+    gap: 10px;
+    align-items: center;
+    border: 1px solid #e2e6df;
+    border-radius: 10px;
+    background: #fff;
+    box-shadow: 0 6px 18px rgba(46, 58, 47, 0.05);
+}
+
+#phone-panel-content .phone-screen .wechat-wallet-transfer-account .wechat-wallet-account-logo {
+    width: 40px;
+    height: 40px;
+}
+
+#phone-panel-content .phone-screen .wechat-wallet-transfer-account-balance {
+    text-align: right;
+}
+
+#phone-panel-content .phone-screen .wechat-wallet-transfer-account-balance span,
+#phone-panel-content .phone-screen .wechat-wallet-transfer-account-balance strong {
+    display: block;
+    white-space: nowrap;
+}
+
+#phone-panel-content .phone-screen .wechat-wallet-transfer-account-balance span {
+    color: #909690;
+    font-size: 9px;
+}
+
+#phone-panel-content .phone-screen .wechat-wallet-transfer-account-balance strong {
+    margin-top: 4px;
+    color: #252a26;
+    font-size: 13px;
+    font-variant-numeric: tabular-nums;
+}
+
+#phone-panel-content .phone-screen .wechat-wallet-transfer-form {
+    margin-top: 12px;
+    overflow: hidden;
+    border: 1px solid #e2e6df;
+    border-radius: 10px;
+    background: #fff;
+    box-shadow: 0 6px 18px rgba(46, 58, 47, 0.05);
+}
+
+#phone-panel-content .phone-screen .wechat-wallet-transfer-form-label {
+    padding: 14px 14px 0;
+    color: #6f766f;
+    font-size: 11px;
+}
+
+#phone-panel-content .phone-screen .wechat-wallet-transfer-input-row {
+    min-height: 72px;
+    padding: 4px 14px 10px;
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    gap: 8px;
+    align-items: center;
+    border-bottom: 1px solid #eceeea;
+}
+
+#phone-panel-content .phone-screen .wechat-wallet-transfer-currency {
+    color: #202520;
+    font-size: 27px;
+    font-weight: 600;
+}
+
+#phone-panel-content .phone-screen .wechat-wallet-transfer-input {
+    width: 100% !important;
+    min-width: 0 !important;
+    height: 48px !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: 0 !important;
+    outline: 0 !important;
+    border-radius: 0 !important;
+    background: transparent !important;
+    box-shadow: none !important;
+    color: #202520 !important;
+    font-size: 29px !important;
+    font-weight: 600 !important;
+    line-height: 48px !important;
+    font-variant-numeric: tabular-nums;
+    appearance: textfield !important;
+    -moz-appearance: textfield !important;
+}
+
+#phone-panel-content .phone-screen .wechat-wallet-transfer-input::-webkit-outer-spin-button,
+#phone-panel-content .phone-screen .wechat-wallet-transfer-input::-webkit-inner-spin-button {
+    margin: 0 !important;
+    appearance: none !important;
+    -webkit-appearance: none !important;
+}
+
+#phone-panel-content .phone-screen .wechat-wallet-transfer-input::placeholder {
+    color: #c6cbc4;
+}
+
+#phone-panel-content .phone-screen .wechat-wallet-transfer-all {
+    padding: 7px 0 7px 8px;
+    border: 0;
+    background: transparent;
+    color: #66845f;
+    font-size: 11px;
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+#phone-panel-content .phone-screen .wechat-wallet-transfer-destination {
+    min-height: 52px;
+    padding: 0 14px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    color: #777e77;
+    font-size: 11px;
+}
+
+#phone-panel-content .phone-screen .wechat-wallet-transfer-destination strong {
+    color: #2c312d;
+    font-size: 12px;
+}
+
+#phone-panel-content .phone-screen .wechat-wallet-transfer-error {
+    min-height: 20px;
+    padding: 9px 3px 4px;
+    color: #d85f5f;
+    font-size: 10px;
+    line-height: 1.45;
+}
+
+#phone-panel-content .phone-screen .wechat-wallet-transfer-submit {
+    width: 100%;
+    min-height: 44px;
+    margin-top: 8px;
+    border: 0;
+    border-radius: 9px;
+    background: #6e8c65;
+    color: #fff;
+    font-size: 14px;
+    font-weight: 650;
+    cursor: pointer;
+}
+
+#phone-panel-content .phone-screen .wechat-wallet-transfer-submit:disabled {
+    opacity: 0.45;
+    cursor: default;
+}
+
+#phone-panel-content .phone-screen .wechat-wallet-transfer-note {
+    margin: 12px 6px 0;
+    color: #9aa09a;
+    font-size: 9px;
+    line-height: 1.55;
+    text-align: center;
 }
 
 #phone-panel-content .phone-screen .wechat-wallet-liability-row {
@@ -5102,6 +6136,7 @@ export class WechatApp {
 #phone-panel-content .phone-screen .wechat-wallet-ledger-icon.is-honey { background: #cf4f8d; }
 #phone-panel-content .phone-screen .wechat-wallet-ledger-icon.is-shopping { background: #e5a33b; }
 #phone-panel-content .phone-screen .wechat-wallet-ledger-icon.is-repayment { background: #d95f65; }
+#phone-panel-content .phone-screen .wechat-wallet-ledger-icon.is-bank-transfer { background: #4aa8dc; }
 #phone-panel-content .phone-screen .wechat-wallet-ledger-icon.is-other { background: #56a16a; }
 
 #phone-panel-content .phone-screen .wechat-wallet-ledger-copy,
@@ -5204,6 +6239,33 @@ export class WechatApp {
     color: #a1a5a0;
     font-size: 10px;
     background: #fff;
+}
+
+/* 钱包使用固定浅色背景，强制锁定文字为黑色，避免酒馆主题把文字改成白色。 */
+#phone-panel-content .phone-screen .wechat-wallet-ledger-page *:not(i),
+#phone-panel-content .phone-screen .wechat-wallet-transfer-page *:not(i) {
+    color: #000 !important;
+}
+
+#phone-panel-content .phone-screen .wechat-wallet-transfer-input::placeholder {
+    color: #000 !important;
+    opacity: 0.45;
+}
+
+/* 彩色圆形图标仍保留白色图形，不跟随文字锁色。 */
+#phone-panel-content .phone-screen .wechat-wallet-ledger-page .wechat-wallet-shortcut-icon,
+#phone-panel-content .phone-screen .wechat-wallet-ledger-page .wechat-wallet-account-logo,
+#phone-panel-content .phone-screen .wechat-wallet-ledger-page .wechat-wallet-ledger-icon,
+#phone-panel-content .phone-screen .wechat-wallet-transfer-page .wechat-wallet-account-logo {
+    color: #fff !important;
+}
+
+#phone-panel-content .phone-screen .wechat-wallet-ledger-page .wechat-wallet-ledger-stat-icon {
+    color: #5b6b59 !important;
+}
+
+#phone-panel-content .phone-screen .wechat-wallet-ledger-page .wechat-wallet-hero-emblem > span {
+    color: #8da287 !important;
 }
 
 #phone-panel-content .phone-screen .wechat-contact-generation-error-overlay {
@@ -5367,6 +6429,10 @@ export class WechatApp {
         };
     }
 
+    _getReadableWechatShellClass(baseClass = 'wechat-app') {
+        return [...new Set(`${baseClass || 'wechat-app'} wechat-readable-settings`.split(/\s+/).filter(Boolean))].join(' ');
+    }
+
     // 显示提示词编辑器
     showPromptEditor(app, feature) {
         const promptManager = window.VirtualPhone?.promptManager;
@@ -5393,10 +6459,10 @@ export class WechatApp {
             return;
         }
         const shellBg = this._getMainShellBackgroundConfig();
-        const editorContentStyle = `${shellBg.contentBgStyle || 'background: #ededed;'} padding: 15px;`;
+        const editorContentStyle = `${shellBg.contentBgStyle || 'background: var(--wechat-readable-surface, #F5F6F8);'} padding: 15px;`;
 
         const html = `
-        <div class="${shellBg.appClass}" style="${shellBg.appStyle}">
+        <div class="${this._getReadableWechatShellClass(shellBg.appClass)}" style="${shellBg.appStyle}">
             <div class="wechat-header">
                 <div class="wechat-header-left">
                     <button class="wechat-back-btn" id="back-from-editor">
@@ -5412,7 +6478,7 @@ export class WechatApp {
             </div>
             
             <div class="wechat-content" style="${editorContentStyle}">
-                <div style="background: rgba(255,255,255,0.94); color: #1f2933; border-radius: 12px; padding: 15px;">
+                <div style="background: var(--wechat-readable-surface, #F5F6F8); border: 1px solid var(--wechat-readable-border, #8A8A8A); border-radius: 12px; padding: 15px;">
                     <div style="font-size: 16px; font-weight: 500; color: #1f2933; margin-bottom: 8px;">
                         ${prompt.name}
                     </div>
@@ -5426,8 +6492,8 @@ export class WechatApp {
                         width: 100%;
                         min-height: 300px;
                         padding: 12px;
-                        background: #f7f7f7;
-                        color: #1f2933;
+                        background: var(--wechat-readable-surface, #F5F6F8);
+                        color: var(--wechat-text-color, #000000);
                         caret-color: #07c160;
                         border: 1px solid #e5e5e5;
                         border-radius: 8px;
@@ -5441,8 +6507,8 @@ export class WechatApp {
                         <button id="reset-prompt" style="
                             flex: 1;
                             padding: 10px;
-                            background: #f0f0f0;
-                            color: #666;
+                            background: var(--wechat-readable-surface, #F5F6F8);
+                            color: var(--wechat-text-color, #000000);
                             border: none;
                             border-radius: 6px;
                             font-size: 14px;
@@ -5620,7 +6686,11 @@ export class WechatApp {
                 const currentContact = this.currentChat.contactId
                     ? this.wechatData.getContact(this.currentChat.contactId)
                     : this.wechatData.getContactByName(this.currentChat.name);
-                const nickname = String(currentContact?.name || this.currentChat.name || '').trim();
+                const nickname = String(
+                    this.wechatData.getContactDisplayName?.(currentContact)
+                    || this.currentChat.name
+                    || ''
+                ).trim();
                 const isHoneyContact = currentContact?.sourceApp === 'honey' || currentContact?.sourceLabel === '蜜语' || currentContact?.sourceLabel === '主播';
                 if (!isHoneyContact) return nickname;
                 const honeyLabel = currentContact?.sourceLabel === '主播' || String(currentContact?.relation || '').includes('主播') ? '主播' : '蜜语';
@@ -5664,9 +6734,11 @@ export class WechatApp {
                 <button class="wechat-header-btn" id="wechat-search">
                     <i class="fa-solid fa-search"></i>
                 </button>
-                <button class="wechat-header-btn" id="wechat-add">
-                    <i class="fa-solid fa-plus"></i>
-                </button>
+                ${this.currentView === 'contacts' ? `
+                    <button class="wechat-header-btn" id="wechat-offline-friend-settings" title="线下好友可见设置" aria-label="线下好友可见设置">
+                        <i class="fa-solid fa-gear"></i>
+                    </button>
+                ` : ''}
             `;
         };
 
@@ -5681,15 +6753,15 @@ export class WechatApp {
             const defaultChatBg = this._getWechatAssetUrl('backgrounds/bg1.png');
             const targetBg = this.wechatData.getChatBackground(this.currentChat.id, defaultChatBg);
             if (targetBg.startsWith('data:') || targetBg.startsWith('/') || targetBg.startsWith('http')) {
-                appBgStyle = `background-image: url('${targetBg}'); background-size: cover; background-position: center;`;
+                appBgStyle = `background-image: url('${targetBg}') !important; background-size: cover !important; background-position: center !important; background-repeat: no-repeat !important;`;
             } else {
-                appBgStyle = `background: ${targetBg};`;
+                appBgStyle = `background: ${targetBg} !important;`;
             }
         } else if (hasMainShellBackground) {
             if (chatListBg.startsWith('data:') || chatListBg.startsWith('/') || chatListBg.startsWith('http')) {
-                appBgStyle = `background-image: url('${chatListBg}'); background-size: cover; background-position: center;`;
+                appBgStyle = `background-image: url('${chatListBg}') !important; background-size: cover !important; background-position: center !important; background-repeat: no-repeat !important;`;
             } else {
-                appBgStyle = `background: ${chatListBg};`;
+                appBgStyle = `background: ${chatListBg} !important;`;
             }
         }
 
@@ -5706,7 +6778,7 @@ export class WechatApp {
         const contentBgStyle = (this.currentChat || hasMainShellBackground) ? 'background: transparent;' : '';
 
         const html = `
-            <div class="${appClass}" style="${appBgStyle}">
+            <div class="${appClass}" ${isMainRootView ? `data-wechat-main-view="${this.currentView}"` : ''} style="${appBgStyle}">
                 <!-- 顶部栏 -->
                 <div class="${headerClass}">
                     <div class="wechat-header-left">
@@ -5967,6 +7039,34 @@ export class WechatApp {
             .some(item => this._normalizeAvatarPathForLookup(item).replace(/\\/g, '/') === normalized);
     }
 
+    _resolveCharacterCardAvatarForName(name = '') {
+        const safeName = String(name || '').trim();
+        if (!safeName) return '';
+        const contacts = this.wechatData?.getContacts?.() || [];
+        const contact = contacts.find(item => [
+            item.id, item.name, item.nickname, item.remark,
+            this.wechatData?.getContactDisplayName?.(item)
+        ].some(value => String(value || '').trim() === safeName));
+        const realName = String(contact?.realName || '').trim();
+        if (!realName) return '';
+        // 自定义上传始终优先，角色卡头像只替换默认头像。
+        const storedAvatar = String(contact.avatar || '').trim();
+        if (this._isCustomAvatarValue(storedAvatar) && !this._isWechatAvatarPoolAssetValue(storedAvatar)) return '';
+        try {
+            const context = this.wechatData?.storage?.getContext?.()
+                || (typeof SillyTavern !== 'undefined' ? SillyTavern.getContext() : null);
+            const character = context?.characters?.[context.characterId];
+            const characterName = String(character?.name || character?.data?.name || '').trim();
+            // 完整名字严格相等，不拆分别名，不做包含或部分匹配。
+            if (!characterName || realName !== characterName) return '';
+            const avatarFile = String(character?.avatar || '').trim();
+            if (!avatarFile || avatarFile === 'none') return '';
+            return `/characters/${encodeURIComponent(avatarFile)}`;
+        } catch (e) {
+            return '';
+        }
+    }
+
     _resolveContactGenderByName(name = '') {
         const safeName = String(name || '').trim();
         if (!safeName) return 'unknown';
@@ -6133,6 +7233,19 @@ export class WechatApp {
         this._clearMissingWechatAvatarPath(normalizedPath);
     }
 
+    handleWechatUserAvatarImageError(img) {
+        if (!img) return;
+        const failedAvatar = img.getAttribute('data-avatar-src') || img.getAttribute('src') || '';
+        this.wechatData.markUserAvatarFailed(failedAvatar);
+        const nextAvatar = this.wechatData.getUserAvatarCandidates()[0] || '';
+        if (nextAvatar) {
+            img.setAttribute('data-avatar-src', nextAvatar);
+            img.src = nextAvatar;
+        } else {
+            img.remove();
+        }
+    }
+
     _clearMissingWechatAvatarPath(pathLike = '') {
         const path = this._normalizeAvatarPathForLookup(pathLike);
         if (!path) return false;
@@ -6180,7 +7293,9 @@ export class WechatApp {
     }
 
     renderAvatar(avatar, defaultEmoji = '👤', fallbackName = '') {
-        const avatarStr = String(avatar || '').trim();
+        const groupAvatar = this.currentChat?.type === 'group' && defaultEmoji === '👤'
+            ? this.wechatData.getGroupMemberAvatar?.(this.currentChat.id, fallbackName) : '';
+        const avatarStr = String(groupAvatar || avatar || '').trim();
         this._ensureWechatAvatarPoolLoaded();
 
         const pickFirstChar = (text) => {
@@ -6213,11 +7328,20 @@ export class WechatApp {
         const initialHtml = `<div style="position:relative;width:100%;height:100%;background:#fff;color:#000;border:none;outline:none;box-shadow:none;"><span style="position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);line-height:1;white-space:nowrap;">${escapeHtml(initial)}</span></div>`;
         const imageStyle = 'display:block;width:100%;height:100%;object-fit:cover;border:none;outline:none;box-shadow:none;border-radius:inherit;';
 
+        if (defaultEmoji === '😊') {
+            const userAvatar = normalizeWechatUserAvatar(avatarStr);
+            if (!userAvatar) return initialHtml;
+            // 只更新这张图片；网络错误不删除用户上传记录，也不重绘含输入框的页面。
+            const errorHandler = 'window.VirtualPhone?.wechatApp?.handleWechatUserAvatarImageError?.(this)';
+            return `<span style="display:block;position:relative;width:100%;height:100%;">${initialHtml}<img src="${escapeAttr(userAvatar)}" data-avatar-src="${escapeAttr(userAvatar)}" style="${imageStyle};position:absolute;inset:0;" onerror="${errorHandler}"></span>`;
+        }
+
         let autoAvatar = '';
         if (this._shouldApplyContactPoolAvatar(defaultEmoji, fallbackName)) {
             const resolvedGender = this._resolveContactGenderByName(fallbackName);
             const resolvedGroup = this._resolveContactAvatarGroupByName(fallbackName);
-            autoAvatar = this._resolveAutoAvatarForName(fallbackName, resolvedGender, resolvedGroup);
+            autoAvatar = this._resolveCharacterCardAvatarForName(fallbackName)
+                || this._resolveAutoAvatarForName(fallbackName, resolvedGender, resolvedGroup);
         }
 
         // 用户自定义头像优先；如果图片资源被删除/失效，自动回退到性别默认头像。
@@ -6485,9 +7609,9 @@ export class WechatApp {
             if (element) element.onclick = handler; // 🔥 使用 onclick 覆盖
         };
 
-        // 首页的“+”号和搜索按钮
+        // 首页搜索与线下提示词好友可见设置
         addClickListener('#wechat-search', () => this.showSearch());
-        addClickListener('#wechat-add', () => this.showAddFriendMenu());
+        addClickListener('#wechat-offline-friend-settings', () => this.showOfflineFriendVisibilitySettings());
 
         // 通用返回按钮
         addClickListener('#wechat-back', () => {
@@ -6631,6 +7755,7 @@ export class WechatApp {
             honey: { className: 'is-honey', icon: 'fa-droplet' },
             shopping: { className: 'is-shopping', icon: 'fa-cart-shopping' },
             repayment: { className: 'is-repayment', icon: 'fa-credit-card' },
+            bank_transfer: { className: 'is-bank-transfer', icon: 'fa-building-columns' },
             other: { className: 'is-other', icon: 'fa-wallet' }
         };
         return visuals[type] || visuals.other;
@@ -6668,7 +7793,8 @@ export class WechatApp {
                 redpacket: '微信红包',
                 honey: '蜜语',
                 shopping: '线下支付',
-                repayment: '信用卡还款'
+                repayment: '还款',
+                bank_transfer: '银行卡转入'
             }[record.type] || '微信零钱')).trim();
             return `${dateHeader}
                 <div class="wechat-wallet-ledger-row">
@@ -6730,18 +7856,19 @@ export class WechatApp {
 
     _renderWalletSavingsPanel(profile = {}, totals = {}) {
         const accounts = Array.isArray(profile?.savingsAccounts) ? profile.savingsAccounts : [];
-        const rows = accounts.map((account) => {
+        const rows = accounts.map((account, accountIndex) => {
             const balanceText = this._formatWalletNumber(account.balance);
             const balanceClass = balanceText.length > 13 ? 'is-compact' : '';
             return `
-                <div class="wechat-wallet-savings-row">
+                <button class="wechat-wallet-savings-row" type="button" data-wallet-savings-account-index="${accountIndex}" aria-label="从${this._escapeWalletHtml(account.bankName)}转入零钱">
                     <span class="wechat-wallet-account-logo is-savings"><i class="fa-solid fa-building-columns"></i></span>
                     <div class="wechat-wallet-account-copy">
                         <div class="wechat-wallet-account-name">${this._escapeWalletHtml(account.bankName)}</div>
                         <div class="wechat-wallet-account-detail">储蓄卡 · 尾号 ${this._escapeWalletHtml(account.tailNumber)}</div>
                     </div>
                     <div class="wechat-wallet-savings-balance ${balanceClass}">¥${balanceText}</div>
-                </div>
+                    <i class="fa-solid fa-chevron-right wechat-wallet-savings-chevron" aria-hidden="true"></i>
+                </button>
             `;
         }).join('');
         const summary = accounts.length ? `合计 ¥${this._formatWalletNumber(totals.savingsBalance)}` : '尚未配置';
@@ -6810,11 +7937,13 @@ export class WechatApp {
                 </${rowTag}>
             `;
         }).join('');
-        const debtRows = debts.map((debt) => {
+        const debtRows = debts.map((debt, debtIndex) => {
             const amount = Number(debt.amount || 0);
             const hasDue = amount > 0;
+            const rowTag = hasDue ? 'button' : 'div';
+            const attributes = hasDue ? `type="button" data-wallet-debt-index="${debtIndex}" aria-label="偿还${this._escapeWalletHtml(debt.name)}"` : '';
             return `
-                <div class="wechat-wallet-liability-row">
+                <${rowTag} class="wechat-wallet-liability-row" ${attributes}>
                     <div class="wechat-wallet-liability-top">
                         <span class="wechat-wallet-account-logo is-loan"><i class="fa-solid fa-hand-holding-dollar"></i></span>
                         <div class="wechat-wallet-account-copy">
@@ -6822,7 +7951,7 @@ export class WechatApp {
                             <div class="wechat-wallet-account-detail">${this._escapeWalletHtml(debt.detail || '借贷账户')}</div>
                         </div>
                         <span class="wechat-wallet-liability-status ${hasDue ? '' : 'is-clear'}">${hasDue ? '待还款' : '已结清'}</span>
-                        <i class="fa-solid fa-chevron-right wechat-wallet-liability-chevron" aria-hidden="true"></i>
+                        ${hasDue ? '<i class="fa-solid fa-chevron-right wechat-wallet-liability-chevron" aria-hidden="true"></i>' : '<span></span>'}
                     </div>
                     <div class="wechat-wallet-liability-metrics">
                         <div class="wechat-wallet-liability-metric">
@@ -6838,7 +7967,7 @@ export class WechatApp {
                             <strong class="wechat-wallet-liability-value">${this._escapeWalletHtml(debt.repaymentDay || '未记录')}</strong>
                         </div>
                     </div>
-                </div>
+                </${rowTag}>
             `;
         }).join('');
         return `
@@ -6898,7 +8027,7 @@ export class WechatApp {
         if (resetMonth || !monthKeys.includes(this._walletLedgerMonth)) {
             this._walletLedgerMonth = latestMonth;
         }
-        if (!['all', 'transfer', 'redpacket', 'honey', 'shopping', 'repayment'].includes(this._walletLedgerType)) {
+        if (!['all', 'transfer', 'redpacket', 'honey', 'shopping', 'repayment', 'bank_transfer'].includes(this._walletLedgerType)) {
             this._walletLedgerType = 'all';
         }
 
@@ -6918,7 +8047,8 @@ export class WechatApp {
             ['redpacket', '红包'],
             ['honey', '蜜语'],
             ['shopping', '线下支付'],
-            ['repayment', '信用卡还款']
+            ['repayment', '还款'],
+            ['bank_transfer', '银行卡转入']
         ];
         const typeOptions = typeOptionEntries
             .map(([value, label]) => `<option value="${value}" ${value === this._walletLedgerType ? 'selected' : ''}>${label}</option>`)
@@ -7018,23 +8148,159 @@ export class WechatApp {
             this._walletLedgerType = String(event.currentTarget.value || 'all');
             this.showWalletPage();
         });
+        currentView.querySelectorAll('[data-wallet-debt-index]').forEach(button => {
+            button.addEventListener('click', () => {
+                const debtIndex = Number(button.dataset.walletDebtIndex);
+                if (Number.isInteger(debtIndex)) this.showWalletDebtRepaymentModal(debtIndex);
+            });
+        });
         currentView.querySelectorAll('[data-wallet-credit-card-index]').forEach((button) => {
             button.addEventListener('click', () => {
                 const cardIndex = Number.parseInt(button.dataset.walletCreditCardIndex, 10);
                 if (Number.isInteger(cardIndex)) this.showWalletCreditRepaymentModal(cardIndex);
             });
         });
+        currentView.querySelectorAll('[data-wallet-savings-account-index]').forEach((button) => {
+            button.addEventListener('click', () => {
+                const accountIndex = Number.parseInt(button.dataset.walletSavingsAccountIndex, 10);
+                if (Number.isInteger(accountIndex)) this.showWalletSavingsTransferPage(accountIndex);
+            });
+        });
     }
 
-    showWalletCreditRepaymentModal(cardIndex) {
+    showWalletSavingsTransferPage(accountIndex) {
+        const safeAccountIndex = Number.parseInt(accountIndex, 10);
+        const profile = this.wechatData.getWalletAssetProfile?.() || {};
+        const account = profile.savingsAccounts?.[safeAccountIndex];
+        if (!account) {
+            this.phoneShell.showNotification('银行卡', '没有找到这张储蓄卡', '⚠️');
+            this.showWalletPage({ section: 'bank' });
+            return;
+        }
+
+        const accountBalance = Math.max(0, Math.round((Number(account.balance) || 0) * 100) / 100);
+        const walletBalance = Math.max(0, Math.round((Number(this.wechatData.getWalletBalance?.()) || 0) * 100) / 100);
+        const tailText = account.tailNumber ? `储蓄卡 · 尾号 ${account.tailNumber}` : '储蓄卡';
+        const html = `
+            <div class="wechat-app wechat-wallet-transfer-page">
+                <div class="wechat-wallet-transfer-scroll">
+                    <header class="wechat-wallet-transfer-nav">
+                        <button class="wechat-wallet-transfer-back" id="back-from-wallet-transfer" type="button" title="返回" aria-label="返回">
+                            <i class="fa-solid fa-chevron-left" aria-hidden="true"></i>
+                        </button>
+                        <div class="wechat-wallet-transfer-title">转入零钱</div>
+                        <span></span>
+                    </header>
+                    <main class="wechat-wallet-transfer-body">
+                        <section class="wechat-wallet-transfer-account">
+                            <span class="wechat-wallet-account-logo is-savings"><i class="fa-solid fa-building-columns"></i></span>
+                            <div class="wechat-wallet-account-copy">
+                                <div class="wechat-wallet-account-name">${this._escapeWalletHtml(account.bankName || '银行卡')}</div>
+                                <div class="wechat-wallet-account-detail">${this._escapeWalletHtml(tailText)}</div>
+                            </div>
+                            <div class="wechat-wallet-transfer-account-balance">
+                                <span>可转入</span>
+                                <strong>¥${this._formatWalletNumber(accountBalance)}</strong>
+                            </div>
+                        </section>
+                        <section class="wechat-wallet-transfer-form">
+                            <div class="wechat-wallet-transfer-form-label">转入金额</div>
+                            <div class="wechat-wallet-transfer-input-row">
+                                <span class="wechat-wallet-transfer-currency">¥</span>
+                                <input class="wechat-wallet-transfer-input" id="wechat-wallet-transfer-amount" type="number" inputmode="decimal" min="0.01" max="${accountBalance}" step="0.01" placeholder="0.00" autocomplete="off">
+                                <button class="wechat-wallet-transfer-all" id="wechat-wallet-transfer-all" type="button">全部转入</button>
+                            </div>
+                            <div class="wechat-wallet-transfer-destination">
+                                <span>转入账户</span>
+                                <strong>微信零钱 · 当前 ¥${this._formatWalletNumber(walletBalance)}</strong>
+                            </div>
+                        </section>
+                        <div class="wechat-wallet-transfer-error" id="wechat-wallet-transfer-error" aria-live="polite"></div>
+                        <button class="wechat-wallet-transfer-submit" id="wechat-wallet-transfer-submit" type="button" disabled>确认转入</button>
+                        <div class="wechat-wallet-transfer-note">转入后银行卡余额会相应减少，资金立即进入微信零钱并可用于红包、转账和支付。</div>
+                    </main>
+                </div>
+            </div>
+        `;
+        this.phoneShell.setContent(html);
+
+        const currentView = document.querySelector('.phone-view-current') || document;
+        const amountInput = currentView.querySelector('#wechat-wallet-transfer-amount');
+        const errorEl = currentView.querySelector('#wechat-wallet-transfer-error');
+        const submitBtn = currentView.querySelector('#wechat-wallet-transfer-submit');
+        let submitting = false;
+        const validateAmount = () => {
+            const amount = Math.round((Number.parseFloat(amountInput?.value || '0') || 0) * 100) / 100;
+            let error = '';
+            if (amountInput?.value && amount <= 0) error = '请输入大于 0 的金额';
+            else if (amount > accountBalance) error = '转入金额不能超过银行卡余额';
+            if (errorEl) errorEl.textContent = error;
+            if (submitBtn) submitBtn.disabled = submitting || amount <= 0 || amount > accountBalance;
+            return { amount, error };
+        };
+
+        currentView.querySelector('#back-from-wallet-transfer')?.addEventListener('click', () => {
+            this.showWalletPage({ section: 'bank' });
+        });
+        currentView.querySelector('#wechat-wallet-transfer-all')?.addEventListener('click', () => {
+            if (!amountInput) return;
+            amountInput.value = accountBalance > 0 ? accountBalance.toFixed(2) : '';
+            validateAmount();
+            amountInput.focus();
+        });
+        amountInput?.addEventListener('input', validateAmount);
+        submitBtn?.addEventListener('click', async () => {
+            const { amount, error } = validateAmount();
+            if (submitting || error || amount <= 0) return;
+            submitting = true;
+            submitBtn.disabled = true;
+            submitBtn.textContent = '转入中…';
+            try {
+                const storyTime = window.VirtualPhone?.timeManager?.getCurrentStoryTime?.() || {};
+                const result = await this.wechatData.transferSavingsToWallet?.({
+                    accountIndex: safeAccountIndex,
+                    accountTailNumber: String(account.tailNumber || ''),
+                    amount,
+                    storyTime
+                });
+                if (!result?.success) {
+                    const message = result?.reason === 'insufficient_balance'
+                        ? '银行卡余额不足，请重新输入金额'
+                        : (result?.reason === 'account_not_found' ? '银行卡信息已变化，请返回后重试' : '转入失败，请检查金额');
+                    if (errorEl) errorEl.textContent = message;
+                    return;
+                }
+                this.phoneShell.showNotification('转入成功', `已转入微信零钱 ¥${this._formatWalletNumber(result.amount)}`, '✓');
+                this.showWalletPage({ resetMonth: true, section: 'ledger' });
+            } catch (errorValue) {
+                console.error('❌ 银行卡转入零钱失败:', errorValue);
+                if (errorEl) errorEl.textContent = '转入失败，请稍后再试';
+            } finally {
+                submitting = false;
+                if (document.body.contains(submitBtn)) {
+                    submitBtn.textContent = '确认转入';
+                    validateAmount();
+                }
+            }
+        });
+    }
+
+    showWalletDebtRepaymentModal(debtIndex) {
+        return this.showWalletCreditRepaymentModal(null, { debtIndex });
+    }
+
+    showWalletCreditRepaymentModal(cardIndex, { debtIndex = null } = {}) {
         document.querySelectorAll('#wechat-wallet-repayment-modal').forEach(el => el.remove());
 
         const storyTime = window.VirtualPhone?.timeManager?.getCurrentStoryTime?.() || {};
         const profile = this.wechatData.getWalletAssetProfile?.() || {};
-        const card = profile.creditCards?.[cardIndex];
-        const status = this.wechatData.getWalletCreditCardStatuses?.(storyTime)?.[cardIndex];
+        const isDebt = Number.isInteger(debtIndex);
+        const title = isDebt ? '借贷还款' : '信用卡还款';
+        const card = isDebt ? profile.debts?.[debtIndex] : profile.creditCards?.[cardIndex];
+        const status = isDebt ? { state: Number(card?.amount) > 0 ? 'pending' : 'clear', amountDue: Number(card?.amount || 0), label: '待还款' }
+            : this.wechatData.getWalletCreditCardStatuses?.(storyTime)?.[cardIndex];
         if (!card || !status || !['pending', 'overdue'].includes(status.state) || Number(status.amountDue) <= 0) {
-            this.phoneShell.showNotification('信用卡账单', '当前账单无需还款', '✓');
+            this.phoneShell.showNotification(title, '当前账单无需还款', '✓');
             this.showWalletPage({ section: 'credit' });
             return;
         }
@@ -7050,12 +8316,12 @@ export class WechatApp {
                 <span class="wechat-wallet-repayment-source-balance">¥${this._formatWalletNumber(source.balance)}</span>
             </label>
         `).join('');
-        const cardLabel = `${card.bankName}${card.tailNumber ? ` · 尾号${card.tailNumber}` : ''}`;
+        const cardLabel = isDebt ? card.name : `${card.bankName}${card.tailNumber ? ` · 尾号${card.tailNumber}` : ''}`;
         const modalHtml = `
             <div id="wechat-wallet-repayment-modal" class="wechat-wallet-repayment-overlay">
                 <section class="wechat-wallet-repayment-dialog" role="dialog" aria-modal="true" aria-labelledby="wechat-wallet-repayment-title">
                     <header class="wechat-wallet-repayment-header">
-                        <strong id="wechat-wallet-repayment-title">信用卡还款</strong>
+                        <strong id="wechat-wallet-repayment-title">${title}</strong>
                         <button type="button" class="wechat-wallet-repayment-close" data-wallet-repayment-close aria-label="关闭" title="关闭">
                             <i class="fa-solid fa-xmark" aria-hidden="true"></i>
                         </button>
@@ -7102,7 +8368,10 @@ export class WechatApp {
             confirmButton.disabled = true;
             errorEl.textContent = '';
             try {
-                const result = await this.wechatData.repayCreditCard({
+                const result = isDebt ? await this.wechatData.repayDebt({
+                    debtIndex, sourceId: selected.value, storyTime,
+                    expectedName: card.name, expectedDetail: card.detail, expectedAmount: status.amountDue
+                }) : await this.wechatData.repayCreditCard({
                     cardIndex,
                     sourceId: selected.value,
                     storyTime
@@ -7813,11 +9082,31 @@ export class WechatApp {
         this.wechatData.saveData();
     }
 
+    _bindUserTtsFold(root) {
+        if (!root || root._wechatUserTtsBound) return;
+        const toggle = root.querySelector('#edit-user-tts-fold-header');
+        const content = root.querySelector('#edit-user-tts-fold-content');
+        if (!toggle || !content) return;
+        root._wechatUserTtsBound = true;
+        const setExpanded = expanded => {
+            root.classList.toggle('is-open', expanded);
+            toggle.setAttribute('aria-expanded', String(expanded));
+            content.hidden = !expanded;
+            content.setAttribute('aria-hidden', String(!expanded));
+        };
+        toggle.addEventListener('click', event => {
+            event.preventDefault();
+            event.stopPropagation();
+            setExpanded(content.hidden);
+        });
+        setExpanded(false);
+    }
+
     /// ✅ 编辑个人资料（手机内部界面，不用弹窗）
     showEditProfile() {
         const userInfo = this.wechatData.getUserInfo();
         const shellBg = this._getMainShellBackgroundConfig();
-        const profileContentStyle = `${shellBg.contentBgStyle || 'background: #f2f2f7;'} padding: 16px 12px;`;
+        const profileContentStyle = `${shellBg.contentBgStyle || 'background: var(--wechat-readable-surface, #FFFFFF);'} padding: 16px 12px;`;
         const ttsProviderOptions = this.contactsView?._getTtsProviderOptions?.() || [];
         const currentTtsProvider = this.contactsView?._getCurrentTtsProvider?.() || 'minimax_cn';
         const userTtsProvider = String(userInfo.ttsProvider || '').trim();
@@ -7843,7 +9132,7 @@ export class WechatApp {
         const avatarHtml = this.renderAvatar(userInfo.avatar, '😊', userInfo.name);
 
         const html = `
-        <div class="${shellBg.appClass}" style="${shellBg.appStyle}">
+        <div class="${this._getReadableWechatShellClass(shellBg.appClass)}" style="${shellBg.appStyle}">
             <div class="wechat-header">
                 <div class="wechat-header-left">
                     <button class="wechat-back-btn" id="back-from-profile-edit">
@@ -7857,12 +9146,12 @@ export class WechatApp {
             <div class="wechat-content wechat-profile-edit-content" style="${profileContentStyle}">
                 
                 <!-- 📸 头像卡片 -->
-                <div style="background: #fff; border-radius: 12px; padding: 24px 16px; text-align: center; margin-bottom: 16px;">
+                <div style="background: var(--wechat-readable-surface, #FFFFFF); border-radius: 12px; padding: 24px 16px; text-align: center; margin-bottom: 16px;">
                     <div id="user-avatar-preview" style="
                         width: 72px;
                         height: 72px;
                         border-radius: 50%;
-                        background: #f0f0f0;
+                        background: var(--wechat-readable-surface, #FFFFFF);
                         margin: 0 auto 12px;
                         display: flex;
                         align-items: center;
@@ -7883,7 +9172,7 @@ export class WechatApp {
                 </div>
 
                 <!-- 📝 基础资料卡片 (iOS 列表风格) -->
-                <div style="background: #fff; border-radius: 12px; padding: 0 16px; margin-bottom: 16px;">
+                <div style="background: var(--wechat-readable-surface, #FFFFFF); border-radius: 12px; padding: 0 16px; margin-bottom: 16px;">
                     <div style="display: flex; align-items: center; padding: 16px 0; border-bottom: 0.5px solid #f0f0f0;">
                         <div style="width: 70px; font-size: 15px; color: #000;">昵称</div>
                         <input type="text" id="user-name-input" placeholder="未设置" value="${safeUserName}" maxlength="20" style="
@@ -7909,7 +9198,7 @@ export class WechatApp {
                         <div style="font-size: 15px; color: #000; margin-bottom: 6px;">用户固定形象Tag</div>
                         <textarea id="user-nai-prompt-tags-input" placeholder="例如：1girl, long black hair, brown eyes, casual outfit" style="
                             width: 100%; min-height: 70px; padding: 10px; border: none; border-radius: 8px;
-                            background: #f9f9f9; font-size: 13px; color: #333; line-height: 1.45;
+                            background: var(--wechat-readable-surface, #FFFFFF); font-size: 13px; color: #333; line-height: 1.45;
                             font-family: inherit; resize: vertical; outline: none; box-sizing: border-box;
                         ">${safeNaiPromptTags}</textarea>
                         <div style="font-size: 11px; color: #8e8e93; line-height: 1.45; margin-top: 5px;">
@@ -7918,26 +9207,26 @@ export class WechatApp {
                     </div>
                 </div>
 
-                <div class="phone-prompt-fold wechat-user-tts-fold" data-default-open="false" style="margin-bottom: 16px;">
-                    <div class="phone-prompt-fold-header" id="edit-user-tts-fold-header" role="button" tabindex="0"
-                         aria-expanded="false" aria-controls="edit-user-tts-fold-content">
-                        <div class="phone-prompt-fold-main">
-                            <div class="phone-prompt-fold-title"><i class="fa-solid fa-microphone" aria-hidden="true" style="margin-right: 6px;"></i>专属语音音色</div>
-                            <div class="phone-prompt-fold-desc">点击展开查看各服务商音色</div>
-                        </div>
-                        <i class="fa-solid fa-chevron-right phone-prompt-fold-arrow" aria-hidden="true"></i>
-                    </div>
-                    <div class="phone-prompt-fold-content" id="edit-user-tts-fold-content" aria-hidden="true">
+                <div class="wechat-user-tts-fold">
+                    <button type="button" class="wechat-user-tts-toggle" id="edit-user-tts-fold-header"
+                            aria-expanded="false" aria-controls="edit-user-tts-fold-content">
+                        <span class="wechat-user-tts-heading">
+                            <span class="wechat-user-tts-title"><i class="fa-solid fa-microphone" aria-hidden="true"></i>专属语音音色</span>
+                            <span class="wechat-user-tts-description">点击展开查看各服务商音色</span>
+                        </span>
+                        <i class="fa-solid fa-chevron-right wechat-user-tts-arrow" aria-hidden="true"></i>
+                    </button>
+                    <div class="wechat-user-tts-content" id="edit-user-tts-fold-content" aria-hidden="true" hidden>
                         <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px;">
                             <div style="font-size: 11px; color: #666;">历史音色快速填入</div>
-                            <select id="edit-user-tts-history-select" style="border: 1px solid #ddd; background: rgba(255,255,255,0.82); border-radius: 4px; font-size: 11px; padding: 2px 4px; outline: none; max-width: 128px;">
+                            <select id="edit-user-tts-history-select" style="border: 1px solid #ddd; background: var(--wechat-readable-surface, #FFFFFF); border-radius: 4px; font-size: 11px; padding: 2px 4px; outline: none; max-width: 128px;">
                                 <option value="">-- 历史音色 --</option>
                                 ${ttsHistoryOptions}
                             </select>
                         </div>
                         <label style="display: block; margin-bottom: 7px;">
                             <div style="font-size: 11px; color: #666; margin-bottom: 3px;">用户默认语音服务商</div>
-                            <select id="edit-user-tts-provider-select" style="width: 100%; height: 30px; padding: 0 8px; border: 1px solid #ddd; background: rgba(255,255,255,0.82); border-radius: 6px; font-size: 12px; box-sizing: border-box;">
+                            <select id="edit-user-tts-provider-select" style="width: 100%; height: 30px; padding: 0 8px; border: 1px solid #ddd; background: var(--wechat-readable-surface, #FFFFFF); border-radius: 6px; font-size: 12px; box-sizing: border-box;">
                                 <option value="" ${!userTtsProvider ? 'selected' : ''}>跟随全局设置</option>
                                 ${ttsProviderOptions.map(option => `
                                     <option value="${escapeAttr(option.id)}" ${userTtsProvider === option.id ? 'selected' : ''}>${escapeAttr(option.label)}</option>
@@ -7955,7 +9244,7 @@ export class WechatApp {
                                             ${option.id === currentTtsProvider ? '<span style="font-size: 10px; color: #07c160;">当前</span>' : ''}
                                         </div>
                                         <input type="text" class="edit-user-tts-provider-input" data-provider="${escapeAttr(option.id)}"
-                                               placeholder="${escapeAttr(option.placeholder)}" value="${escapeAttr(value)}" style="width: 100%; padding: 8px 10px; border: 1px solid #ddd; background: rgba(255,255,255,0.82); border-radius: 6px; font-size: 12px; box-sizing: border-box;">
+                                               placeholder="${escapeAttr(option.placeholder)}" value="${escapeAttr(value)}" style="width: 100%; padding: 8px 10px; border: 1px solid #ddd; background: var(--wechat-readable-surface, #FFFFFF); border-radius: 6px; font-size: 12px; box-sizing: border-box;">
                                     </label>
                                 `;
                             }).join('')}
@@ -7966,7 +9255,7 @@ export class WechatApp {
 
                 <!-- iOS蓝按钮 -->
                 <button id="save-user-profile" style="
-                    width: 100%; padding: 14px; background: #ffffff; color: #050505; 
+                    width: 100%; padding: 14px; background: var(--phone-form-background, #f5f5f5); color: #050505;
                     border: none; border-radius: 12px; font-size: 16px; font-weight: 500; 
                     cursor: pointer; margin-bottom: 20px; transition: transform 0.1s;
                 ">应用并保存所有更改</button>
@@ -7977,25 +9266,8 @@ export class WechatApp {
 
         this.phoneShell.setContent(html);
 
-        const userTtsFold = document.querySelector('.wechat-user-tts-fold');
-        const userTtsFoldHeader = document.getElementById('edit-user-tts-fold-header');
-        const userTtsFoldContent = document.getElementById('edit-user-tts-fold-content');
-        const setUserTtsFoldExpanded = (expanded) => {
-            const isExpanded = expanded === true;
-            userTtsFold?.classList.toggle('is-open', isExpanded);
-            userTtsFoldHeader?.setAttribute('aria-expanded', String(isExpanded));
-            userTtsFoldContent?.setAttribute('aria-hidden', String(!isExpanded));
-        };
-        const toggleUserTtsFold = () => {
-            setUserTtsFoldExpanded(!userTtsFold?.classList.contains('is-open'));
-        };
-        userTtsFoldHeader?.addEventListener('click', toggleUserTtsFold);
-        userTtsFoldHeader?.addEventListener('keydown', (event) => {
-            if (event.key !== 'Enter' && event.key !== ' ') return;
-            event.preventDefault();
-            toggleUserTtsFold();
-        });
-        setUserTtsFoldExpanded(false);
+        this._bindUserTtsFold(document.querySelector('.phone-view-current .wechat-user-tts-fold')
+            || document.querySelector('.wechat-user-tts-fold'));
 
         document.getElementById('edit-user-tts-history-select')?.addEventListener('change', (event) => {
             const selectedVoice = String(event.target?.value || '').trim();
@@ -8115,7 +9387,8 @@ export class WechatApp {
         const promptManager = window.VirtualPhone?.promptManager;
         const prompts = promptManager?.prompts?.wechat || {};
         const shellBg = this._getMainShellBackgroundConfig();
-        const settingsContentStyle = shellBg.contentBgStyle || 'background: #ededed;';
+        const wechatTextColor = normalizePhoneHexColor(this.storage.get('phone-wechat-text-color'), '#000000');
+        const settingsContentStyle = shellBg.contentBgStyle || 'background: var(--wechat-readable-surface, #FFFFFF);';
         const useWechatWorldbook = window.VirtualPhone?.worldbookManager?.getEnabled?.('wechat') ?? true;
         const userInfo = this.wechatData.getUserInfo();
         const momentsBackground = String(userInfo?.momentsBackground || '').trim();
@@ -8137,7 +9410,7 @@ export class WechatApp {
             ? `background-image:url('${momentsBackground}');background-size:cover;background-position:center;`
             : 'background:linear-gradient(135deg,#f3f4f6,#e9edf2);';
         const html = `
-        <div class="${shellBg.appClass}" style="${shellBg.appStyle}">
+        <div class="${this._getReadableWechatShellClass(shellBg.appClass)}" style="${shellBg.appStyle}">
             <div class="wechat-header">
                 <div class="wechat-header-left">
                     <button class="wechat-back-btn" id="back-from-settings">
@@ -8150,7 +9423,7 @@ export class WechatApp {
             
             <div class="wechat-content" style="${settingsContentStyle}">
                 <!-- 模式提示 -->
-<div style="background: #e3f2fd; border-radius: 12px; padding: 15px; margin: 15px;">
+<div style="background: var(--wechat-readable-surface, #FFFFFF); border-radius: 12px; padding: 15px; margin: 15px;">
     <div style="font-size: 14px; color: #1976d2;">
         <i class="fa-solid fa-info-circle"></i> 
         互动模式状态：${(() => {
@@ -8168,7 +9441,7 @@ export class WechatApp {
 </div>
 
                 <!-- 生成上下文设置 -->
-                <div style="background: #fff; border-radius: 12px; margin: 15px; padding: 15px;">
+                <div style="background: var(--wechat-readable-surface, #FFFFFF); border-radius: 12px; margin: 15px; padding: 15px;">
                     <div style="font-size: 14px; font-weight: 600; color: #333; margin-bottom: 12px;">
                         生成上下文
                     </div>
@@ -8201,7 +9474,7 @@ export class WechatApp {
                 </div>
 
                 <!-- 功能提示词设置 -->
-                <div style="background: #fff; border-radius: 12px; margin: 15px; padding: 15px;">
+                <div style="background: var(--wechat-readable-surface, #FFFFFF); border-radius: 12px; margin: 15px; padding: 15px;">
                     <div style="font-size: 14px; font-weight: 600; color: #333; margin-bottom: 15px;">
                         📝 功能提示词
                     </div>
@@ -8222,7 +9495,7 @@ export class WechatApp {
                             </div>
                             <button class="edit-prompt-btn" data-feature="override" style="
                                 padding: 6px 12px;
-                                background: #f0f0f0;
+                                background: var(--wechat-readable-surface, #FFFFFF);
                                 border: none;
                                 border-radius: 4px;
                                 font-size: 12px;
@@ -8248,7 +9521,7 @@ export class WechatApp {
                             </div>
                             <button class="edit-prompt-btn" data-feature="offline" style="
                                 padding: 6px 12px;
-                                background: #f0f0f0;
+                                background: var(--wechat-readable-surface, #FFFFFF);
                                 border: none;
                                 border-radius: 4px;
                                 font-size: 12px;
@@ -8275,7 +9548,7 @@ export class WechatApp {
                             </div>
 
                             <!-- 子项1：微信聊天 -->
-                            <div style="background: #f9f9f9; border-radius: 8px; padding: 12px; margin-bottom: 10px;">
+                            <div style="background: var(--wechat-readable-surface, #FFFFFF); border-radius: 8px; padding: 12px; margin-bottom: 10px;">
                                 <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px;">
                                     <span style="font-size: 14px;">💬 微信聊天</span>
                                 </div>
@@ -8284,7 +9557,7 @@ export class WechatApp {
                                 </div>
                                 <button class="edit-prompt-btn" data-feature="online" style="
                                     padding: 5px 10px;
-                                    background: #fff;
+                                    background: var(--wechat-readable-surface, #FFFFFF);
                                     border: 1px solid #e0e0e0;
                                     border-radius: 4px;
                                     font-size: 11px;
@@ -8294,7 +9567,7 @@ export class WechatApp {
                             </div>
 
                             <!-- 子项2：语音通话 -->
-                            <div style="background: #f9f9f9; border-radius: 8px; padding: 12px; margin-bottom: 10px;">
+                            <div style="background: var(--wechat-readable-surface, #FFFFFF); border-radius: 8px; padding: 12px; margin-bottom: 10px;">
                                 <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px;">
                                     <span style="font-size: 14px;">📞 语音通话</span>
                                 </div>
@@ -8303,7 +9576,7 @@ export class WechatApp {
                                 </div>
                                 <button class="edit-prompt-btn" data-feature="voiceCall" style="
                                     padding: 5px 10px;
-                                    background: #fff;
+                                    background: var(--wechat-readable-surface, #FFFFFF);
                                     border: 1px solid #e0e0e0;
                                     border-radius: 4px;
                                     font-size: 11px;
@@ -8313,7 +9586,7 @@ export class WechatApp {
                             </div>
 
                             <!-- 子项3：视频通话 -->
-                            <div style="background: #f9f9f9; border-radius: 8px; padding: 12px;">
+                            <div style="background: var(--wechat-readable-surface, #FFFFFF); border-radius: 8px; padding: 12px;">
                                 <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px;">
                                     <span style="font-size: 14px;">📹 视频通话</span>
                                 </div>
@@ -8322,7 +9595,7 @@ export class WechatApp {
                                 </div>
                                 <button class="edit-prompt-btn" data-feature="videoCall" style="
                                     padding: 5px 10px;
-                                    background: #fff;
+                                    background: var(--wechat-readable-surface, #FFFFFF);
                                     border: 1px solid #e0e0e0;
                                     border-radius: 4px;
                                     font-size: 11px;
@@ -8332,7 +9605,7 @@ export class WechatApp {
                             </div>
 
                             <!-- 子项4：群聊 -->
-                            <div style="background: #f9f9f9; border-radius: 8px; padding: 12px; margin-top: 10px;">
+                            <div style="background: var(--wechat-readable-surface, #FFFFFF); border-radius: 8px; padding: 12px; margin-top: 10px;">
                                 <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px;">
                                     <span style="font-size: 14px;">👥 群聊</span>
                                 </div>
@@ -8341,7 +9614,7 @@ export class WechatApp {
                                 </div>
                                 <button class="edit-prompt-btn" data-feature="groupChat" style="
                                     padding: 5px 10px;
-                                    background: #fff;
+                                    background: var(--wechat-readable-surface, #FFFFFF);
                                     border: 1px solid #e0e0e0;
                                     border-radius: 4px;
                                     font-size: 11px;
@@ -8351,7 +9624,7 @@ export class WechatApp {
                             </div>
 
                             <!-- 子项5：群语音通话 -->
-                            <div style="background: #f9f9f9; border-radius: 8px; padding: 12px; margin-top: 10px;">
+                            <div style="background: var(--wechat-readable-surface, #FFFFFF); border-radius: 8px; padding: 12px; margin-top: 10px;">
                                 <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px;">
                                     <span style="font-size: 14px;">👥📞 群语音通话</span>
                                 </div>
@@ -8360,7 +9633,7 @@ export class WechatApp {
                                 </div>
                                 <button class="edit-prompt-btn" data-feature="groupVoiceCall" style="
                                     padding: 5px 10px;
-                                    background: #fff;
+                                    background: var(--wechat-readable-surface, #FFFFFF);
                                     border: 1px solid #e0e0e0;
                                     border-radius: 4px;
                                     font-size: 11px;
@@ -8370,7 +9643,7 @@ export class WechatApp {
                             </div>
 
                             <!-- 子项6：群视频通话 -->
-                            <div style="background: #f9f9f9; border-radius: 8px; padding: 12px; margin-top: 10px;">
+                            <div style="background: var(--wechat-readable-surface, #FFFFFF); border-radius: 8px; padding: 12px; margin-top: 10px;">
                                 <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px;">
                                     <span style="font-size: 14px;">👥📹 群视频通话</span>
                                 </div>
@@ -8379,7 +9652,7 @@ export class WechatApp {
                                 </div>
                                 <button class="edit-prompt-btn" data-feature="groupVideoCall" style="
                                     padding: 5px 10px;
-                                    background: #fff;
+                                    background: var(--wechat-readable-surface, #FFFFFF);
                                     border: 1px solid #e0e0e0;
                                     border-radius: 4px;
                                     font-size: 11px;
@@ -8406,7 +9679,7 @@ export class WechatApp {
                             </div>
                             <button class="edit-prompt-btn" data-feature="moments" style="
                                 padding: 6px 12px;
-                                background: #f0f0f0;
+                                background: var(--wechat-readable-surface, #FFFFFF);
                                 border: none;
                                 border-radius: 4px;
                                 font-size: 12px;
@@ -8420,7 +9693,7 @@ export class WechatApp {
                                 </div>
                                 <button class="edit-prompt-btn" data-feature="momentsInteraction" style="
                                     padding: 6px 12px;
-                                    background: #f0f0f0;
+                                    background: var(--wechat-readable-surface, #FFFFFF);
                                     border: none;
                                     border-radius: 4px;
                                     font-size: 12px;
@@ -8447,7 +9720,7 @@ export class WechatApp {
                             </div>
                             <button class="edit-prompt-btn" data-feature="loadContactsOverride" style="
                                 padding: 6px 12px;
-                                background: #f0f0f0;
+                                background: var(--wechat-readable-surface, #FFFFFF);
                                 border: none;
                                 border-radius: 4px;
                                 font-size: 12px;
@@ -8473,7 +9746,7 @@ export class WechatApp {
                             </div>
                             <button class="edit-prompt-btn" data-feature="loadContacts" style="
                                 padding: 6px 12px;
-                                background: #f0f0f0;
+                                background: var(--wechat-readable-surface, #FFFFFF);
                                 border: none;
                                 border-radius: 4px;
                                 font-size: 12px;
@@ -8485,12 +9758,12 @@ export class WechatApp {
                 </div>
 
                 <!-- 表情包 API 设置 -->
-                <div style="background: #fff; border-radius: 12px; margin: 15px; padding: 12px;">
+                <div style="background: var(--wechat-readable-surface, #FFFFFF); border-radius: 12px; margin: 15px; padding: 12px;">
                     <div style="font-size: 13px; font-weight: 600; color: #333; margin-bottom: 8px;">
                         🖼️ 表情包 API 密钥
                     </div>
                     <div style="display: flex; gap: 6px;">
-                        <div class="phone-secret-field" style="flex: 1; min-width: 0; border: 1px solid #e5e5e5; border-radius: 6px; background: #fff;">
+                        <div class="phone-secret-field" style="flex: 1; min-width: 0; border: 1px solid #e5e5e5; border-radius: 6px; background: var(--wechat-readable-surface, #FFFFFF);">
                             <input type="text" class="phone-secret-input phone-secret-masked" id="alapi-token-input" placeholder="输入 ALAPI Token"
                                    value="${window.VirtualPhone?.storage?.get('global_alapi_token') || ''}" style="
                                 width: 100%;
@@ -8508,7 +9781,7 @@ export class WechatApp {
                         </div>
                         <button id="save-alapi-token-btn" style="
                             padding: 8px 12px;
-                            background: #07c160;
+                            background: var(--wechat-readable-surface, #FFFFFF);
                             color: #fff;
                             border: none;
                             border-radius: 6px;
@@ -8520,7 +9793,7 @@ export class WechatApp {
                 </div>
 
                 <!-- 头像管理 -->
-                <div style="background: #fff; border-radius: 12px; margin: 15px; padding: 15px;">
+                <div style="background: var(--wechat-readable-surface, #FFFFFF); border-radius: 12px; margin: 15px; padding: 15px;">
                     <div style="font-size: 14px; font-weight: 600; color: #333; margin-bottom: 10px;">
                         👤 头像管理器
                     </div>
@@ -8532,7 +9805,7 @@ export class WechatApp {
                         padding: 10px 12px;
                         border: 1px solid #e7e7e7;
                         border-radius: 8px;
-                        background: #fafafa;
+                        background: var(--wechat-readable-surface, #FFFFFF);
                         color: #333;
                         font-size: 13px;
                         cursor: pointer;
@@ -8540,9 +9813,23 @@ export class WechatApp {
                 </div>
 
                 <!-- 外观背景设置 -->
-                <div style="background: #fff; border-radius: 12px; margin: 15px; padding: 15px;">
+                <div style="background: var(--wechat-readable-surface, #FFFFFF); border-radius: 12px; margin: 15px; padding: 15px;">
                     <div style="font-size: 14px; font-weight: 600; color: #333; margin-bottom: 12px;">
                         外观背景
+                    </div>
+                    <div style="display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px;">
+                        <div style="min-width: 0; flex: 1;">
+                            <div style="font-size: 14px;">微信字体颜色</div>
+                            <div style="font-size: 12px; line-height: 1.45; margin-top: 4px;">控制微信内所有文字，默认黑色；设置页底色自动适配，保证清晰。</div>
+                        </div>
+                        <button type="button" id="wechat-text-color-trigger" class="yzp-frame-color-control"
+                                data-color="${wechatTextColor}" data-color-storage-key="phone-wechat-text-color"
+                                data-color-default="#000000" data-color-picker-title="选择微信字体颜色"
+                                data-color-picker-label="微信字体颜色" data-color-preview-kind="wechat-text"
+                                aria-label="选择微信字体颜色">
+                            <span class="yzp-frame-color-control-swatch" style="--yzp-frame-control-color: ${wechatTextColor};" aria-hidden="true"></span>
+                            <span class="yzp-frame-color-control-value">${wechatTextColor}</span>
+                        </button>
                     </div>
                     <input type="file" id="wechat-settings-moments-bg-upload" accept="image/png, image/jpeg, image/gif, image/webp, image/*" style="display: none;">
                     <div style="display: flex; align-items: center; gap: 12px;">
@@ -8560,7 +9847,7 @@ export class WechatApp {
                             padding: 9px 10px;
                             border: 1px solid #e7e7e7;
                             border-radius: 8px;
-                            background: #fafafa;
+                            background: var(--wechat-readable-surface, #FFFFFF);
                             color: #222;
                             font-size: 13px;
                             cursor: pointer;
@@ -8578,7 +9865,7 @@ export class WechatApp {
                 </div>
 
                 <!-- 会话样式 -->
-                <div style="background: #fff; border-radius: 12px; margin: 15px; padding: 15px;">
+                <div style="background: var(--wechat-readable-surface, #FFFFFF); border-radius: 12px; margin: 15px; padding: 15px;">
                     <div style="font-size: 14px; font-weight: 600; color: #333; margin-bottom: 10px;">
                         💬 会话样式
                     </div>
@@ -8588,7 +9875,7 @@ export class WechatApp {
                     <div style="position: relative; margin-bottom: 10px;">
                         <select id="chat-css-profile-select" style="
                             width: 100%; padding: 9px 30px 9px 10px; border: 1px solid #e7e7e7; border-radius: 8px;
-                            background: #fafafa; font-size: 13px; color: #000;
+                            background: var(--wechat-readable-surface, #FFFFFF); font-size: 13px; color: #000;
                             -webkit-appearance: none; outline: none; cursor: pointer;
                         ">
                             <option value="" ${hasActiveChatCssProfile ? '' : 'selected'} disabled>-- 请选择会话样式预设 --</option>
@@ -8598,20 +9885,20 @@ export class WechatApp {
                     </div>
                     <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin-bottom: 10px;">
                         <button id="new-css-profile-btn" style="
-                            min-width: 0; padding: 8px 6px; background: #fff; color: #333;
+                            min-width: 0; padding: 8px 6px; background: var(--wechat-readable-surface, #FFFFFF); color: #333;
                             border: 1px solid #e7e7e7; border-radius: 8px; font-size: 12px; cursor: pointer;
                         ">新增预设</button>
                         <button id="import-css-profile-btn" style="
-                            min-width: 0; padding: 8px 6px; background: #fff; color: #333;
+                            min-width: 0; padding: 8px 6px; background: var(--wechat-readable-surface, #FFFFFF); color: #333;
                             border: 1px solid #e7e7e7; border-radius: 8px; font-size: 12px; cursor: pointer;
                         "><i class="fa-solid fa-file-import" style="margin-right: 4px;"></i>导入 TXT</button>
                         <button id="save-css-profile-btn" ${canEditActiveChatCssProfile ? '' : 'disabled'} style="
-                            min-width: 0; padding: 8px 6px; background: #07c160; color: #fff;
-                            border: none; border-radius: 8px; font-size: 12px; cursor: ${canEditActiveChatCssProfile ? 'pointer' : 'default'};
+                            min-width: 0; padding: 8px 6px; background: var(--wechat-readable-surface, #FFFFFF); color: #333;
+                            border: 1px solid #e7e7e7; border-radius: 8px; font-size: 12px; cursor: ${canEditActiveChatCssProfile ? 'pointer' : 'default'};
                             opacity: ${canEditActiveChatCssProfile ? '1' : '0.45'};
                         ">保存当前</button>
                         <button id="delete-css-profile-btn" ${canEditActiveChatCssProfile ? '' : 'disabled'} style="
-                            min-width: 0; padding: 8px 6px; background: #fff; color: #ff3b30;
+                            min-width: 0; padding: 8px 6px; background: var(--wechat-readable-surface, #FFFFFF); color: #ff3b30;
                             border: 1px solid #f1c6c2; border-radius: 8px; font-size: 12px; cursor: ${canEditActiveChatCssProfile ? 'pointer' : 'default'};
                             opacity: ${canEditActiveChatCssProfile ? '1' : '0.45'};
                         ">删除预设</button>
@@ -8629,14 +9916,14 @@ export class WechatApp {
                 </div>
 
                 <!-- 数据管理 -->
-                <div style="background: #fff3cd; border-radius: 12px; padding: 15px; margin: 15px; border: 1px solid #ffc107;">
+                <div style="background: var(--wechat-readable-surface, #FFFFFF); border-radius: 12px; padding: 15px; margin: 15px; border: 1px solid #ffc107;">
                     <div style="font-size: 14px; font-weight: 600; color: #856404; margin-bottom: 12px;">
                         <i class="fa-solid fa-triangle-exclamation"></i> 数据管理
                     </div>
                     <button id="clear-wechat-data" style="
                         width: 100%;
                         padding: 12px;
-                        background: #fff;
+                        background: var(--wechat-readable-surface, #FFFFFF);
                         border: 1px solid #ffc107;
                         border-radius: 8px;
                         color: #856404;
@@ -8652,6 +9939,11 @@ export class WechatApp {
 
         this.phoneShell.setContent(html);
         this.renderWechatWorldbookList();
+        bindPhoneColorPickers(document.getElementById('wechat-text-color-trigger')?.closest('.wechat-app'), {
+            storage: this.storage,
+            previewColor: color => this._applyWechatTextColor(color),
+            onError: () => this.phoneShell.showNotification('保存失败', '微信字体颜色保存失败，请重试', '⚠️')
+        });
 
         // 返回按钮
         const backBtn = document.getElementById('back-from-settings');
@@ -8686,6 +9978,8 @@ export class WechatApp {
                     title: '裁剪朋友圈背景',
                     outputWidth: 1080,
                     outputHeight: 1920,
+                    fitMode: 'contain',
+                    preserveSourceAspectRatio: true,
                     quality: 0.9,
                     maxFileSize: 5 * 1024 * 1024
                 });
@@ -9084,7 +10378,7 @@ export class WechatApp {
             : '<div style="font-size:13px; color:#888; text-align:center; padding:24px 12px;">通讯录为空，先添加联系人。</div>';
 
         const html = `
-            <div class="${shellBg.appClass}" style="${shellBg.appStyle}">
+            <div class="${this._getReadableWechatShellClass(shellBg.appClass)}" style="${shellBg.appStyle}">
                 <div class="wechat-header">
                     <div class="wechat-header-left">
                         <button class="wechat-back-btn" id="back-from-avatar-manager">
@@ -9301,7 +10595,7 @@ export class WechatApp {
         const shellBg = this._getMainShellBackgroundConfig();
         const loadContactsContentStyle = `${shellBg.contentBgStyle || 'background: #ededed;'} padding: 20px;`;
         const html = `
-        <div class="${shellBg.appClass}" style="${shellBg.appStyle}">
+        <div class="${this._getReadableWechatShellClass(shellBg.appClass)}" style="${shellBg.appStyle}">
             <div class="wechat-header">
                 <div class="wechat-header-left">
                     <button class="wechat-back-btn" id="back-from-load">
@@ -9433,7 +10727,7 @@ export class WechatApp {
     // 🗑️ 显示清空数据确认界面
     showClearDataConfirm() {
         const html = `
-        <div class="wechat-app">
+        <div class="wechat-app wechat-readable-settings">
             <div class="wechat-header">
                 <div class="wechat-header-left">
                     <button class="wechat-back-btn" id="back-from-clear">
@@ -9513,7 +10807,7 @@ export class WechatApp {
     }
     showSearch() {
         const html = `
-        <div class="wechat-app">
+        <div class="wechat-app wechat-readable-settings">
             <div class="wechat-header" style="background: #f7f7f7; gap: 10px;">
                <div style="flex-grow: 1; display:flex; align-items:center; background:#fff; border-radius:6px; padding: 8px 10px;">
     <i class="fa-solid fa-search" style="color:#aaa; margin-right: 5px;"></i>
@@ -9607,12 +10901,92 @@ export class WechatApp {
         });
     }
 
-    // 🔥 新增：显示添加菜单（替代 showAddMenu）
-    showAddFriendMenu() {
-        this.currentView = 'contacts';
-        this.render(); // 先渲染通讯录视图
-        setTimeout(() => {
-            this.contactsView.showAddFriendPage(); // 再打开添加好友页面
-        }, 50);
+    showOfflineFriendVisibilitySettings() {
+        document.querySelector('.wechat-offline-friends-overlay')?.remove();
+
+        const contacts = (this.wechatData.getContacts?.() || [])
+            .filter(contact => String(contact?.id || '').trim());
+        const hiddenIds = new Set(this.wechatData.getOfflinePromptHiddenContactIds?.()
+            || this.wechatData.getUserInfo?.()?.offlinePromptHiddenContactIds
+            || []);
+        const escapeHtml = value => String(value ?? '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#039;');
+        const overlay = document.createElement('div');
+        overlay.className = 'wechat-offline-friends-overlay';
+        overlay.innerHTML = `
+            <section class="wechat-offline-friends-dialog" role="dialog" aria-modal="true" aria-label="线下好友可见设置">
+                <header class="wechat-offline-friends-header">
+                    <button type="button" class="wechat-offline-friends-close" aria-label="关闭"><i class="fa-solid fa-xmark"></i></button>
+                    <strong>线下好友可见设置</strong>
+                    <button type="button" class="wechat-offline-friends-done">完成</button>
+                </header>
+                <div class="wechat-offline-friends-tip">勾选的好友不会发送到正文线下提示词，包括好友资料、固定形象 Tags 和单聊记录。通讯录与在线聊天不受影响，群聊记录仍会正常发送。</div>
+                <div class="wechat-offline-friends-count">已隐藏 <span>${hiddenIds.size}</span> 人</div>
+                <div class="wechat-offline-friends-list">
+                    ${contacts.length ? contacts.map((contact, index) => {
+                        const contactId = String(contact.id || '').trim();
+                        const displayName = String(this.wechatData.getContactDisplayName?.(contact)
+                            || contact.remark || contact.nickname || contact.name || contact.realName || '未命名好友').trim();
+                        const realName = String(contact.realName || '').trim();
+                        return `
+                            <label class="wechat-offline-friends-row" role="checkbox" aria-checked="${hiddenIds.has(contactId)}">
+                                <input type="checkbox" data-contact-index="${index}" ${hiddenIds.has(contactId) ? 'checked' : ''}>
+                                <span class="wechat-offline-friends-avatar">${this.renderAvatar(contact.avatar, '👤', displayName)}</span>
+                                <span class="wechat-offline-friends-identity">
+                                    <span>${escapeHtml(displayName)}</span>
+                                    ${realName && realName !== displayName ? `<small>${escapeHtml(realName)}</small>` : ''}
+                                </span>
+                                <span class="wechat-offline-friends-check"><i class="fa-solid fa-check"></i></span>
+                            </label>
+                        `;
+                    }).join('') : '<div class="wechat-offline-friends-empty">当前还没有联系人</div>'}
+                </div>
+            </section>
+        `;
+
+        const mount = document.querySelector('.phone-view-current .wechat-app')
+            || document.querySelector('.phone-view-current')
+            || document.querySelector('.phone-screen');
+        if (!mount) return;
+        mount.appendChild(overlay);
+
+        const updateCount = () => {
+            const count = overlay.querySelectorAll('.wechat-offline-friends-row input:checked').length;
+            const node = overlay.querySelector('.wechat-offline-friends-count span');
+            if (node) node.textContent = String(count);
+        };
+        const close = () => overlay.remove();
+        overlay.querySelector('.wechat-offline-friends-close')?.addEventListener('click', close);
+        overlay.addEventListener('click', event => {
+            if (event.target === overlay) close();
+        });
+        overlay.querySelectorAll('.wechat-offline-friends-row').forEach(row => {
+            const input = row.querySelector('input[data-contact-index]');
+            if (!input) return;
+            row.addEventListener('click', event => {
+                event.preventDefault();
+                input.checked = !input.checked;
+                row.setAttribute('aria-checked', input.checked ? 'true' : 'false');
+                updateCount();
+            });
+        });
+        overlay.querySelector('.wechat-offline-friends-done')?.addEventListener('click', () => {
+            const selectedIds = [...overlay.querySelectorAll('.wechat-offline-friends-row input:checked')]
+                .map(input => contacts[Number(input.dataset.contactIndex)]?.id)
+                .map(id => String(id || '').trim())
+                .filter(Boolean);
+            if (typeof this.wechatData.setOfflinePromptHiddenContactIds === 'function') {
+                this.wechatData.setOfflinePromptHiddenContactIds(selectedIds);
+            } else {
+                this.wechatData.updateUserInfo?.({ offlinePromptHiddenContactIds: selectedIds });
+            }
+            this.phoneShell?.showNotification?.('微信', selectedIds.length ? `已在线下提示词中隐藏 ${selectedIds.length} 位好友` : '已恢复显示全部好友', '✅');
+            close();
+            if (this.currentView === 'contacts' && !this.currentChat) this.render();
+        });
     }
 }

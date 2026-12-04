@@ -14,6 +14,7 @@ export class TtsManager {
         this.storage = storage;
         this._csrfToken = null;
         this._csrfTokenPromise = null;
+        this._fishTransportCache = new Map();
         this._purgeNimoCloneLocalAudioResidue();
     }
 
@@ -35,7 +36,7 @@ export class TtsManager {
                 voice: 'alloy'
             },
             fish: {
-                url: 'https://api.fish.audio/v1/tts',
+                url: 'https://api.fish.audio/compat/v1/audio/speech',
                 model: 's2.1-pro-free',
                 voice: ''
             },
@@ -72,6 +73,24 @@ export class TtsManager {
         return '';
     }
 
+    _getFishEndpointMode(apiUrl = '') {
+        const stored = String(this.storage?.get?.('phone-tts-fish-endpoint-mode') || '').trim();
+        if (stored === 'official' || stored === 'public') return stored;
+        const raw = String(apiUrl
+            || this.storage?.get?.('phone-tts-fish-url')
+            || (String(this.storage?.get?.('phone-tts-provider') || '').trim() === 'fish'
+                ? this.storage?.get?.('phone-tts-url')
+                : '')
+            || '').trim();
+        if (!raw) return 'official';
+        const target = raw.startsWith('/proxy/') ? raw.slice('/proxy/'.length) : raw;
+        try {
+            return new URL(target).hostname.toLowerCase() === 'api.fish.audio' ? 'official' : 'public';
+        } catch (_e) {
+            return 'official';
+        }
+    }
+
     _inferProviderFromUrl(apiUrl = '', fallback = 'minimax_cn') {
         const url = String(apiUrl || '').trim().toLowerCase();
         if (url.includes('minimaxi.com')) return 'minimax_cn';
@@ -84,9 +103,10 @@ export class TtsManager {
         return String(fallback || '').trim() || 'minimax_cn';
     }
 
-    _resolveFishEndpoint(apiUrl = '') {
+    _resolveFishTransport(apiUrl = '', model = '') {
         let raw = String(apiUrl || this._getProviderDefaults('fish').url || '').trim();
-        if (raw.startsWith('/proxy/')) raw = raw.slice('/proxy/'.length);
+        const forceProxy = raw.startsWith('/proxy/');
+        if (forceProxy) raw = raw.slice('/proxy/'.length);
         if (!raw) throw new Error('缺少 Fish Audio API 地址');
 
         let endpoint;
@@ -99,11 +119,62 @@ export class TtsManager {
             throw new Error('Fish Audio API 地址必须为不含账号、查询参数的 HTTPS 地址');
         }
 
+        const safeModel = String(model || '').trim();
+        const official = endpoint.hostname.toLowerCase() === 'api.fish.audio';
+        const compatModels = new Set(['s2.1-pro-free', 's2.1-pro', 's2-pro', 's1']);
         const path = endpoint.pathname.replace(/\/+$/, '');
-        endpoint.pathname = /\/v1\/tts$/i.test(path)
+        const explicitCompat = /\/(?:compat\/v1|v1)\/audio\/speech$/i.test(path);
+        const explicitNative = /\/v1\/tts$/i.test(path);
+        const cacheKey = official ? '' : `${endpoint.origin}${path || '/'}`;
+        const cachedFormat = cacheKey ? this._fishTransportCache.get(cacheKey) : '';
+        const ambiguous = !official && !explicitCompat && !explicitNative;
+        const compatible = official
+            ? compatModels.has(safeModel)
+            : explicitCompat || (!explicitNative && cachedFormat !== 'fish');
+
+        if (compatible) {
+            if (official) {
+                endpoint.pathname = '/compat/v1/audio/speech';
+            } else if (!explicitCompat) {
+                const basePath = path.replace(/\/v1$/i, '').replace(/\/+$/, '');
+                endpoint.pathname = `${basePath}/v1/audio/speech`.replace(/^\/\//, '/');
+            }
+            const result = {
+                url: forceProxy && !official ? `/proxy/${endpoint.href}` : endpoint.href,
+                compatible: true,
+                official,
+                format: 'openai'
+            };
+            if (ambiguous) {
+                const nativeEndpoint = new URL(raw);
+                const nativePath = nativeEndpoint.pathname.replace(/\/+$/, '');
+                nativeEndpoint.pathname = `${nativePath.replace(/\/v1$/i, '').replace(/\/+$/, '')}/v1/tts`;
+                result.fallbackUrl = forceProxy ? `/proxy/${nativeEndpoint.href}` : nativeEndpoint.href;
+                result.cacheKey = cacheKey;
+            }
+            return result;
+        }
+
+        endpoint.pathname = explicitNative
             ? path
-            : `${path.replace(/\/v1$/i, '')}/v1/tts`;
-        return `/proxy/${endpoint.href}`;
+            : `${path.replace(/\/(?:compat\/v1\/audio\/speech|v1\/audio\/speech|v1)$/i, '')}/v1/tts`;
+        const result = {
+            url: forceProxy || official ? `/proxy/${endpoint.href}` : endpoint.href,
+            compatible: false,
+            official,
+            format: 'fish'
+        };
+        if (ambiguous) result.cacheKey = cacheKey;
+        return result;
+    }
+
+    _shouldFallbackFishTransport(response, errorText = '') {
+        const status = Number(response?.status || 0);
+        if (status === 405) return true;
+        if (status !== 404 && status !== 400) return false;
+        const text = String(errorText || '').trim();
+        if (!text) return status === 404;
+        return /(?:no route|route not found|endpoint not found|unsupported endpoint|method not allowed|"detail"\s*:\s*"not found"|^not found$)/i.test(text);
     }
 
     _detectAudioMime(bytes = new Uint8Array()) {
@@ -118,17 +189,35 @@ export class TtsManager {
     }
 
     _resolveConfig(options = {}) {
-        let provider = String(options.provider || this.storage?.get?.('phone-tts-provider') || 'minimax_cn').trim() || 'minimax_cn';
+        const storedProvider = String(this.storage?.get?.('phone-tts-provider') || '').trim();
+        let provider = String(options.provider || storedProvider || 'minimax_cn').trim() || 'minimax_cn';
         const rawLegacyUrl = String(this.storage?.get?.('phone-tts-url') || '').trim();
-        if (!options.provider && rawLegacyUrl) {
+        if (!options.provider && !storedProvider && rawLegacyUrl) {
             provider = this._inferProviderFromUrl(rawLegacyUrl, provider);
         }
 
         const defaults = this._getProviderDefaults(provider);
-        const apiKey = this._getStoredProviderValue(provider, 'key', 'phone-tts-key');
+        let apiKey = this._getStoredProviderValue(provider, 'key', 'phone-tts-key');
         const scopedUrl = this._getStoredProviderValue(provider, 'url');
         const legacyUrl = this._getStoredProviderValue(provider, 'url', 'phone-tts-url');
         let apiUrl = scopedUrl || (provider === 'volcengine' ? defaults.url : legacyUrl) || defaults.url || '';
+        let fishEndpointMode = '';
+        if (provider === 'fish') {
+            fishEndpointMode = String(options.endpointMode || this._getFishEndpointMode(apiUrl)).trim() || 'official';
+            const genericFishKey = apiKey;
+            if (fishEndpointMode === 'public') {
+                const publicUrl = String(this.storage?.get?.('phone-tts-fish-public-url') || '').trim();
+                const publicKey = String(this.storage?.get?.('phone-tts-fish-public-key') || '').trim();
+                const previousUrl = scopedUrl || legacyUrl;
+                const legacyCustomUrl = previousUrl && !/api\.fish\.audio/i.test(previousUrl) ? previousUrl : '';
+                apiUrl = String(options.apiUrl || publicUrl || legacyCustomUrl || '').trim();
+                apiKey = String(options.apiKey || publicKey || (legacyCustomUrl ? genericFishKey : '')).trim();
+            } else {
+                const officialKey = String(this.storage?.get?.('phone-tts-fish-official-key') || '').trim();
+                apiUrl = this._getProviderDefaults('fish').url;
+                apiKey = String(options.apiKey || officialKey || genericFishKey).trim();
+            }
+        }
         if (provider === 'minimax_intl' && /api\.minimax\.chat/i.test(apiUrl)) {
             apiUrl = defaults.url;
         }
@@ -151,7 +240,8 @@ export class TtsManager {
             voice,
             appId,
             resourceId,
-            relayUrl
+            relayUrl,
+            fishEndpointMode
         };
     }
 
@@ -921,7 +1011,7 @@ export class TtsManager {
 
         if (provider === 'fish') {
             const safeModel = String(model || 's2.1-pro-free').trim() || 's2.1-pro-free';
-            const officialModels = ['s2.1-pro-free', 's2.1-pro', 's2-pro', 's1', 'drama-3-preview'];
+            const officialModels = ['s2.1-pro-free', 's2.1-pro', 's2-pro', 's1', 'drama-3', 'drama-3-preview'];
             const rawApiUrl = String(apiUrl || this._getProviderDefaults('fish').url || '').trim();
             const parsedApiUrl = rawApiUrl.startsWith('/proxy/') ? rawApiUrl.slice('/proxy/'.length) : rawApiUrl;
             try {
@@ -932,6 +1022,7 @@ export class TtsManager {
             } catch (error) {
                 if (error?.message?.startsWith('Fish Audio 官方模型无效')) throw error;
             }
+            let transport = this._resolveFishTransport(apiUrl, safeModel);
 
             const controller = new AbortController();
             let timedOut = false;
@@ -944,21 +1035,57 @@ export class TtsManager {
             }, 120000);
 
             try {
-                const response = await this._getRawFetch()(this._resolveFishEndpoint(apiUrl), {
-                    method: 'POST',
-                    headers: {
+                const sendFishRequest = (currentTransport) => {
+                    const headers = {
                         'Content-Type': 'application/json',
-                        'Authorization': `Bearer ${apiKey}`,
-                        'model': safeModel
-                    },
-                    signal: controller.signal,
-                    body: JSON.stringify({
-                        text: inputText,
-                        reference_id: voice,
-                        format: 'mp3',
-                        latency: 'normal'
-                    })
-                });
+                        'Authorization': `Bearer ${apiKey}`
+                    };
+                    const body = currentTransport.compatible
+                        ? (currentTransport.official ? {
+                            model: `fish-audio/${safeModel}`,
+                            input: inputText,
+                            voice,
+                            response_format: 'mp3',
+                            provider: {
+                                options: {
+                                    'fish-audio': { latency: 'normal' }
+                                }
+                            }
+                        } : {
+                            model: safeModel,
+                            input: inputText,
+                            voice,
+                            response_format: 'mp3'
+                        })
+                        : {
+                            text: inputText,
+                            reference_id: voice,
+                            format: 'mp3',
+                            latency: 'normal'
+                        };
+                    if (!currentTransport.compatible) headers.model = safeModel;
+                    return this._getRawFetch()(currentTransport.url, {
+                        method: 'POST',
+                        headers,
+                        signal: controller.signal,
+                        body: JSON.stringify(body)
+                    });
+                };
+
+                let response = await sendFishRequest(transport);
+                if (!response.ok && transport.fallbackUrl) {
+                    const firstErrorText = await response.clone().text().catch(() => '');
+                    if (this._shouldFallbackFishTransport(response, firstErrorText)) {
+                        transport = {
+                            url: transport.fallbackUrl,
+                            compatible: false,
+                            official: false,
+                            format: 'fish',
+                            cacheKey: transport.cacheKey
+                        };
+                        response = await sendFishRequest(transport);
+                    }
+                }
                 if (!response.ok) {
                     const errorText = await response.text().catch(() => '');
                     let message = errorText;
@@ -969,12 +1096,17 @@ export class TtsManager {
                     const hints = {
                         401: 'API Key 无效或已失效',
                         402: '账户额度不足或当前模型需要付费额度',
-                        404: '请确认酒馆 config.yaml 已开启 enableCorsProxy，并检查 API 地址',
+                        404: transport.compatible
+                            ? '请检查 API 地址、模型和音色 ID'
+                            : (transport.official
+                                ? '此模型需要 Fish 原生接口；原版酒馆请开启 enableCorsProxy，TT 酒馆请使用允许跨域的 Fish 中转'
+                                : '请检查公益站地址、模型和音色 ID'),
                         429: '请求过于频繁或免费服务繁忙，请稍后重试'
                     };
                     const hint = hints[response.status] || message || '请求失败';
                     throw new Error(`Fish Audio HTTP ${response.status}：${String(hint).slice(0, 300)}`);
                 }
+                if (transport.cacheKey) this._fishTransportCache.set(transport.cacheKey, transport.format);
 
                 const contentLength = Number(response.headers.get('content-length') || 0);
                 if (contentLength > 25 * 1024 * 1024) throw new Error('Fish Audio 返回音频超过 25MB 限制');
@@ -990,7 +1122,11 @@ export class TtsManager {
                 if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
                 if (timedOut) throw new Error('Fish Audio 请求超时（120 秒）');
                 if (error instanceof TypeError) {
-                    throw new Error('Fish Audio 请求失败，请检查网络、Base URL 和酒馆 enableCorsProxy 设置');
+                    throw new Error(transport.compatible
+                        ? 'Fish Audio 请求失败，请检查网络、Base URL 和接口跨域设置'
+                        : (transport.official
+                            ? 'Fish Audio 原生接口连接失败；原版酒馆请开启 enableCorsProxy，TT 酒馆请使用允许跨域的 Fish 中转'
+                            : 'Fish 公益站连接失败，请检查网络、接口格式和跨域设置'));
                 }
                 throw error;
             } finally {

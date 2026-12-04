@@ -12,6 +12,8 @@
 // ========================================
 // 📔 日记视图 - UI渲染与交互
 // ========================================
+import { bindPhoneColorPickers } from '../../phone/color-picker.js';
+import { readDiaryAppearance, DIARY_TEXT_COLOR_DEFAULT, DIARY_PAPER_COLOR_DEFAULT, DIARY_TEXT_COLOR_KEY, DIARY_PAPER_COLOR_KEY } from './diary-theme.js';
 import { extractImagePromptItems } from '../../config/image-prompt-format.js';
 
 export class DiaryView {
@@ -22,30 +24,44 @@ export class DiaryView {
         this.settingsPanelOpen = false;
         this.tocOrder = 'desc';
         this._cssLoaded = false;
+        this._cssReady = null;
+        this._coverRenderToken = 0;
+        this._coverBackground = null;
         this._previousView = 'cover';
         this.isBackNav = false; 
         this.tocManageMode = false;
         this.tocSelectedIds = new Set();
+        this._tocScrollTop = 0;
+        this._tocResizeObserver = null;
         this._diaryPhotoActiveIndexByEntry = new Map();
         this._diaryManualRunToken = 0;
     }
 
     loadCSS() {
-        if (this._cssLoaded) return;
-        if (document.getElementById('diary-css')) {
-            this._cssLoaded = true;
-            return;
+        if (this._cssReady) return this._cssReady;
+        const existing = document.getElementById('diary-css');
+        const link = existing || document.createElement('link');
+        this._cssReady = link.sheet ? Promise.resolve() : new Promise(resolve => {
+            link.addEventListener('load', resolve, { once: true });
+            link.addEventListener('error', resolve, { once: true });
+        });
+        if (!existing) {
+            link.id = 'diary-css';
+            link.rel = 'stylesheet';
+            link.href = new URL('./diary.css?v=1.0.0&r=20261114-hidden-state', import.meta.url).href;
+            document.head.appendChild(link);
         }
-        const link = document.createElement('link');
-        link.id = 'diary-css';
-        link.rel = 'stylesheet';
-        link.href = new URL('./diary.css?v=1.0.0', import.meta.url).href;
-        document.head.appendChild(link);
         this._cssLoaded = true;
+        return this._cssReady;
     }
 
     render() {
+        this.cancelPendingCover();
         this.loadCSS();
+        if (this.currentView !== 'toc' && this.tocManageMode) {
+            this.tocManageMode = false;
+            this.tocSelectedIds.clear();
+        }
         // 每次渲染时清除缓存，确保获取最新数据
         this.app.diaryData._entries = null;
         let result;
@@ -63,17 +79,65 @@ export class DiaryView {
         return result;
     }
 
+    _appearanceStyle() {
+        const { textColor, paperColor } = this.app.diaryData.getAppearance?.() || readDiaryAppearance(this.app.diaryData.storage);
+        return `--diary-text-primary:${textColor};--diary-paper-color:${paperColor};`;
+    }
+
+    _renderColorControl(label, kind, key, defaultColor) {
+        return `<div class="diary-s-row diary-color-row">
+            <span class="diary-s-label">${label}</span>
+            <button type="button" class="yzp-frame-color-control" data-color-storage-key="${key}"
+                data-color-default="${defaultColor}" data-color-preview-kind="${kind}"
+                data-color-picker-title="选择${label}" data-color-picker-label="${label}" aria-label="选择${label}">
+                <span class="yzp-frame-color-control-swatch" aria-hidden="true"></span>
+                <span class="yzp-frame-color-control-value"></span>
+            </button>
+        </div>`;
+    }
+
     // ==================== 封面视图 ====================
 
-    renderCover() {
-        const data = this.app.diaryData;
-        const entries = data.getEntries();
-        const coverBg = data.getCoverBg();
-        const bgStyle = coverBg ? `background-image: url('${coverBg}'); background-size: cover; background-position: center;` : '';
-        const showText = !coverBg;
+    cancelPendingCover() {
+        this._coverRenderToken++;
+    }
 
+    _prepareCoverBackground(src) {
+        if (this._coverBackground?.src === src) return this._coverBackground.ready;
+        const image = new Image();
+        const loaded = new Promise(resolve => {
+            image.onload = () => resolve(true);
+            image.onerror = () => resolve(false);
+        });
+        const cached = { src, image, ready: null };
+        cached.ready = loaded.then(async success => {
+            if (success && typeof image.decode === 'function') {
+                try { await image.decode(); } catch { success = false; }
+            }
+            if (!success && this._coverBackground === cached) this._coverBackground = null;
+            return success;
+        });
+        this._coverBackground = cached;
+        image.src = src;
+        return cached.ready;
+    }
+
+    async renderCover() {
+        const token = ++this._coverRenderToken;
+        const data = this.app.diaryData;
+        let coverBg = data.getCoverBg();
+        const [imageReady] = await Promise.all([
+            coverBg ? this._prepareCoverBackground(coverBg) : true,
+            this.loadCSS()
+        ]);
+        if (token !== this._coverRenderToken || this.currentView !== 'cover') return;
+        // 图片失败时显示可打开的默认封面，不修改用户保存的背景路径。
+        if (!imageReady) coverBg = '';
+        const entries = data.getEntries();
+        const bgStyle = coverBg ? `background-image: url('${coverBg}'); background-size: 100% 100%; background-position: center; background-repeat: no-repeat;` : '';
+        const showText = !coverBg;
         const html = `
-            <div class="diary-app">
+            <div class="diary-app" style="${this._appearanceStyle()}">
                 <div class="diary-cover" id="diary-cover" style="${bgStyle}">
                     ${showText ? `
                         <div class="diary-cover-decoration"></div>
@@ -89,7 +153,9 @@ export class DiaryView {
         `;
 
         this.app.phoneShell.setContent(html, 'diary-' + this.currentView);
-        requestAnimationFrame(() => this._bindCoverEvents());
+        requestAnimationFrame(() => {
+            if (token === this._coverRenderToken && this.currentView === 'cover') this._bindCoverEvents();
+        });
     }
 
     _bindCoverEvents() {
@@ -109,12 +175,116 @@ export class DiaryView {
 
     // ==================== 目录视图 ====================
 
+    _syncTOCSelectionUI() {
+        const liveIds = new Set();
+        document.querySelectorAll('.phone-view-current .diary-toc-item').forEach(item => {
+            const id = String(item.dataset.id || '');
+            if (!id) return;
+            liveIds.add(id);
+            const isSelected = this.tocSelectedIds.has(id);
+            item.classList.toggle('is-selected', isSelected);
+            const input = item.querySelector('.diary-toc-select');
+            if (input) input.checked = isSelected;
+        });
+
+        for (const id of Array.from(this.tocSelectedIds)) {
+            if (!liveIds.has(id)) this.tocSelectedIds.delete(id);
+        }
+
+        const selectedCount = this.tocSelectedIds.size;
+        const deleteBtn = document.getElementById('diary-delete-selected');
+        if (!deleteBtn) return;
+        deleteBtn.title = selectedCount > 0 ? `删除已选 ${selectedCount} 篇` : '删除已选';
+        let countEl = deleteBtn.querySelector('.diary-delete-selected-count');
+        if (selectedCount > 0) {
+            if (!countEl) {
+                countEl = document.createElement('span');
+                countEl.className = 'diary-delete-selected-count';
+                deleteBtn.appendChild(countEl);
+            }
+            countEl.textContent = String(selectedCount);
+        } else {
+            countEl?.remove();
+        }
+    }
+
+    _setTOCManageMode(enabled) {
+        this.tocManageMode = enabled === true;
+        if (!this.tocManageMode) this.tocSelectedIds.clear();
+        const toc = document.querySelector('.phone-view-current .diary-toc');
+        toc?.classList?.toggle('diary-toc-managing', this.tocManageMode);
+        if (!this.tocManageMode) {
+            toc?.querySelectorAll?.('.diary-toc-item-actions').forEach(actions => {
+                actions.style.display = 'none';
+            });
+        }
+        this._syncTOCSelectionUI();
+    }
+
+    _layoutTOCOrbitItems(tocList) {
+        if (!tocList) return;
+        const items = Array.from(tocList.querySelectorAll('.diary-toc-item'));
+        const spacer = tocList.querySelector('.diary-toc-scroll-space');
+        // 圆环和卡片共用 360 × 420 的设计坐标，所有尺寸只缩放一次。
+        const scale = Math.min(1, (tocList.clientWidth || 360) / 360,
+            (tocList.clientHeight || 420) / 420);
+        // 整组在标题下方的可用区域居中，圆弧与卡片共用同一偏移。
+        const groupOffsetY = Math.max(0, (tocList.clientHeight - 420 * scale) / 2);
+        const step = 80 * scale;
+        const topOffset = groupOffsetY + 18 * scale;
+        const radius = 215;
+        const centerX = -112;
+        const centerY = 210;
+        const cardHeight = 64;
+        const connector = 44;
+        const orbit = tocList.parentElement?.querySelector('.diary-toc-orbit');
+        if (orbit) {
+            orbit.style.left = `${(centerX - radius) * scale}px`;
+            orbit.style.right = 'auto';
+            orbit.style.top = `${tocList.offsetTop + groupOffsetY + (centerY - radius) * scale}px`;
+            orbit.style.transformOrigin = 'top left';
+            orbit.style.transform = `scale(${scale})`;
+        }
+        const visibleSlots = 5;
+
+        if (spacer) {
+            const extraSteps = Math.max(0, items.length - visibleSlots) * step;
+            spacer.style.height = `${Math.max(1, tocList.clientHeight + extraSteps)}px`;
+        }
+
+        const scrollPosition = tocList.scrollTop / step;
+        items.forEach((item, index) => {
+            item.style.setProperty('--diary-toc-card-scale', String(scale));
+            const slot = index - scrollPosition;
+            const y = 18 + slot * 80 + cardHeight / 2;
+            // 卡片中心所在的水平线与圆弧相交，交点就是连接线节点。
+            const dy = Math.max(-radius, Math.min(radius, y - centerY));
+            const nodeX = centerX + Math.sqrt(radius * radius - dy * dy);
+            const edgeOpacity = Math.min(
+                1,
+                Math.max(0, (slot + 0.8) / 0.8),
+                Math.max(0, (4.8 - slot) / 0.8)
+            );
+            const isVisible = slot > -1 && slot < 5;
+            item.style.top = `${topOffset + index * step}px`;
+            item.style.left = `${(nodeX + connector) * scale}px`;
+            item.style.right = 'auto';
+            item.style.width = `${188 * scale}px`;
+            item.style.setProperty('--diary-toc-connector', `${connector * scale}px`);
+            // 隐藏状态与圆弧边缘淡出叠加，滚动或重新布局不能恢复隐藏卡片的亮度。
+            const hiddenOpacity = item.classList?.contains('diary-offline-hidden') ? 0.58 : 1;
+            item.style.opacity = String(edgeOpacity * hiddenOpacity);
+            item.style.visibility = isVisible ? 'visible' : 'hidden';
+            item.style.pointerEvents = isVisible ? '' : 'none';
+        });
+    }
+
     renderTOC() {
         const data = this.app.diaryData;
         const entries = data.getEntries();
         const sorted = this._sortEntries(entries);
         const tocBg = data.getTocBg();
-        const bgStyle = tocBg ? `background-image: url('${tocBg}'); background-size: cover; background-position: center;` : '';
+        const bgStyle = tocBg ? `background-image: url('${tocBg}'); background-size: 100% 100%; background-position: center; background-repeat: no-repeat;` : '';
         const enterClass = this.isBackNav ? '' : 'diary-view-enter';
 
         let listHtml;
@@ -131,27 +301,26 @@ export class DiaryView {
                 const preview = String(parsedDiary.body || '')
                     .replace(/\s+/g, ' ')
                     .trim()
-                    .slice(0, 40);
+                    .slice(0, 34);
+                const monthLabel = parsed.month ? `${String(parsed.month).padStart(2, '0')}月` : (parsed.monthLabel || '月份');
+                const weekdayLabel = String(parsed.weekday || '').replace(/^星期/, '周').replace('周天', '周日');
                 const diaryTitle = parsedDiary.title || entry.title || '';
                 const isHidden = entry.offlineHidden === true;
                 const isSelected = this.tocSelectedIds.has(String(entry.id));
                 return `
-                    <div class="diary-toc-item ${isHidden ? 'diary-offline-hidden' : ''}" data-id="${entry.id}" style="${isHidden ? 'opacity:0.58;' : ''}">
-                        ${this.tocManageMode ? `
-                            <input type="checkbox" class="diary-toc-select" data-id="${entry.id}" ${isSelected ? 'checked' : ''} style="margin-right:8px; flex-shrink:0; accent-color:#5b6cff;">
-                        ` : ''}
+                    <div class="diary-toc-item ${isHidden ? 'diary-offline-hidden' : ''} ${isSelected ? 'is-selected' : ''}" data-id="${entry.id}">
+                        <input type="checkbox" class="diary-toc-select" data-id="${entry.id}" ${isSelected ? 'checked' : ''} style="margin-right:8px; flex-shrink:0; accent-color:#5b6cff;">
                         <div class="diary-toc-item-date">
-                            <div class="diary-toc-item-year">${parsed.year || ''}${parsed.year ? '年' : ''}</div>
+                            <div class="diary-toc-item-month">${monthLabel}</div>
                             <div class="diary-toc-item-day">${parsed.day}</div>
-                            <div class="diary-toc-item-month">${parsed.monthLabel}</div>
-                            <div class="diary-toc-item-weekday">${parsed.weekday}</div>
+                            <div class="diary-toc-item-date-foot">${parsed.year || '----'} · ${weekdayLabel || '日期'}</div>
                         </div>
                         <div class="diary-toc-item-info">
                             <div class="diary-toc-item-title">${diaryTitle || '无标题'}${isHidden ? '（已隐藏）' : ''}</div>
                             <div class="diary-toc-item-preview">${preview || '...'}</div>
                         </div>
+                        <i class="fa-solid fa-chevron-right diary-toc-item-chevron" aria-hidden="true"></i>
                         <div class="diary-toc-item-actions" style="display:none;">
-                            <button class="diary-toc-item-edit" data-id="${entry.id}">✏️</button>
                             <button class="diary-toc-item-delete" data-id="${entry.id}">🗑️</button>
                         </div>
                     </div>
@@ -160,47 +329,50 @@ export class DiaryView {
         }
 
         const selectedCount = sorted.filter(entry => this.tocSelectedIds.has(String(entry.id))).length;
-        const deleteSelectedBtn = sorted.length > 0 ? `<button class="diary-toc-btn diary-delete-all-btn" id="diary-delete-selected" title="${selectedCount > 0 ? `删除已选 ${selectedCount} 篇` : '删除已选'}" style="${this.tocManageMode ? '' : 'display:none;'}">🗑️${selectedCount > 0 ? `<span class="diary-delete-selected-count">${selectedCount}</span>` : ''}</button>` : '';
-        const manageBtns = sorted.length > 0 && this.tocManageMode ? `
-            <button class="diary-toc-btn" id="diary-toc-select-all" title="全选">全选</button>
-            <button class="diary-toc-btn" id="diary-toc-hide-selected" title="隐藏所选">隐藏</button>
-            <button class="diary-toc-btn" id="diary-toc-show-selected" title="取消隐藏所选">显示</button>
-            <button class="diary-toc-btn" id="diary-toc-manage-done" title="完成">完成</button>
+        const deleteSelectedBtn = sorted.length > 0 ? `<button class="diary-toc-btn diary-delete-all-btn diary-toc-manage-control" id="diary-delete-selected" title="${selectedCount > 0 ? `删除已选 ${selectedCount} 篇` : '删除已选'}">🗑️${selectedCount > 0 ? `<span class="diary-delete-selected-count">${selectedCount}</span>` : ''}</button>` : '';
+        const manageBtns = sorted.length > 0 ? `
+            <button class="diary-toc-btn diary-toc-manage-control" id="diary-toc-select-all" title="全选">全选</button>
+            <button class="diary-toc-btn diary-toc-manage-control" id="diary-toc-hide-selected" title="隐藏所选">隐藏</button>
+            <button class="diary-toc-btn diary-toc-manage-control" id="diary-toc-show-selected" title="取消隐藏所选">显示</button>
+            <button class="diary-toc-btn diary-toc-manage-control" id="diary-toc-manage-done" title="完成">完成</button>
         ` : '';
-        const entryTools = !this.tocManageMode ? `
-            <button class="diary-toc-btn diary-add-btn diary-pencil-btn" id="diary-add-entry" title="新增日记">
-                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                    <path d="M12 5v14"/>
-                    <path d="M5 12h14"/>
-                </svg>
+        const entryTools = `
+            <button type="button" class="diary-toc-quill diary-toc-entry-control" id="diary-add-entry" title="写日记" aria-label="写日记">
+                <i class="fa-solid fa-pen-to-square" aria-hidden="true"></i>
             </button>
-            <button class="diary-toc-btn diary-import-btn diary-pencil-btn" id="diary-import-entry" title="批量导入">
-                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                    <path d="M12 3v12"/>
-                    <path d="m7 10 5 5 5-5"/>
-                    <path d="M5 21h14"/>
-                </svg>
-            </button>
-        ` : '';
+        `;
 
         const html = `
-            <div class="diary-app">
-                <div class="diary-toc ${enterClass}" style="${bgStyle}">
+            <div class="diary-app" style="${this._appearanceStyle()}">
+                <div class="diary-toc ${this.tocManageMode ? 'diary-toc-managing' : ''} ${enterClass}" style="${bgStyle}">
                     <div class="diary-toc-header">
                         <div class="diary-toc-actions">
                             ${deleteSelectedBtn}
                             ${manageBtns}
-                            ${entryTools}
-                            <button class="diary-toc-btn diary-pencil-btn" id="diary-manual-write" title="设置">
-                                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                                    <path d="M17 3a2.85 2.85 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z"/>
-                                </svg>
-                            </button>
                         </div>
+                        <button type="button" class="diary-toc-heading" id="diary-manual-write" aria-label="日记设置">
+                            <span class="diary-toc-heading-cn">目录</span>
+                            <span class="diary-toc-heading-en">Whispers of Time</span>
+                            <span class="diary-toc-heading-rule" aria-hidden="true"><span></span></span>
+                        </button>
+                    </div>
+                    <div class="diary-toc-orbit" aria-hidden="true">
+                        <span class="diary-toc-orbit-ring diary-toc-orbit-ring-outer"></span>
+                        <span class="diary-toc-orbit-ring diary-toc-orbit-ring-middle"></span>
+                        <span class="diary-toc-orbit-ring diary-toc-orbit-ring-inner"></span>
+                        <span class="diary-toc-orbit-ticks diary-toc-orbit-ticks-minor"></span>
+                        <span class="diary-toc-orbit-ticks diary-toc-orbit-ticks-major"></span>
+                        <span class="diary-toc-moon diary-toc-moon-1"></span>
+                        <span class="diary-toc-moon diary-toc-moon-2"></span>
+                        <span class="diary-toc-moon diary-toc-moon-3"></span>
+                        <span class="diary-toc-moon diary-toc-moon-4"></span>
+                        <span class="diary-toc-moon diary-toc-moon-5"></span>
                     </div>
                     <div class="diary-toc-list">
                         ${listHtml}
+                        <div class="diary-toc-scroll-space" aria-hidden="true"></div>
                     </div>
+                    <div class="diary-toc-compose-dock">${entryTools}</div>
                 </div>
             </div>
         `;
@@ -210,51 +382,12 @@ export class DiaryView {
     }
 
     _bindTOCEvents() {
-        const syncTocSelectionUI = () => {
-            const liveIds = new Set();
-            document.querySelectorAll('.phone-view-current .diary-toc-item').forEach(item => {
-                const id = String(item.dataset.id || '');
-                if (!id) return;
-                liveIds.add(id);
-                const isSelected = this.tocSelectedIds.has(id);
-                item.classList.toggle('is-selected', isSelected);
-                const input = item.querySelector('.diary-toc-select');
-                if (input) input.checked = isSelected;
-            });
-
-            for (const id of Array.from(this.tocSelectedIds)) {
-                if (!liveIds.has(id)) this.tocSelectedIds.delete(id);
-            }
-
-            const selectedCount = this.tocSelectedIds.size;
-            const deleteBtn = document.getElementById('diary-delete-selected');
-            if (deleteBtn) {
-                deleteBtn.title = selectedCount > 0 ? `删除已选 ${selectedCount} 篇` : '删除已选';
-                let countEl = deleteBtn.querySelector('.diary-delete-selected-count');
-                if (selectedCount > 0) {
-                    if (!countEl) {
-                        countEl = document.createElement('span');
-                        countEl.className = 'diary-delete-selected-count';
-                        deleteBtn.appendChild(countEl);
-                    }
-                    countEl.textContent = String(selectedCount);
-                } else {
-                    countEl?.remove();
-                }
-            }
-        };
+        const syncTocSelectionUI = () => this._syncTOCSelectionUI();
 
         const addBtn = document.getElementById('diary-add-entry');
         if (addBtn) addBtn.onclick = () => {
             this._previousView = this.currentView;
             this.currentView = 'new';
-            this.render();
-        };
-
-        const importBtn = document.getElementById('diary-import-entry');
-        if (importBtn) importBtn.onclick = () => {
-            this._previousView = this.currentView;
-            this.currentView = 'import';
             this.render();
         };
 
@@ -266,6 +399,44 @@ export class DiaryView {
         };
 
         let longPressTimer = null;
+        let pressStart = null;
+        let suppressPressClick = false;
+        let lastTouchTime = 0;
+        const clearPressTimer = () => {
+            clearTimeout(longPressTimer);
+            longPressTimer = null;
+        };
+        const cancelPressForScroll = () => {
+            clearPressTimer();
+            pressStart = null;
+            suppressPressClick = true;
+        };
+        const tocList = document.querySelector('.phone-view-current .diary-toc-list');
+        if (tocList) {
+            const syncOrbitLayout = () => {
+                this._tocScrollTop = tocList.scrollTop;
+                cancelPressForScroll();
+                this._layoutTOCOrbitItems(tocList);
+            };
+            tocList.onscroll = syncOrbitLayout;
+            this._layoutTOCOrbitItems(tocList);
+            tocList.scrollTop = this._tocScrollTop;
+            this._layoutTOCOrbitItems(tocList);
+            if (typeof requestAnimationFrame === 'function') {
+                requestAnimationFrame(() => this._layoutTOCOrbitItems(tocList));
+            }
+            this._tocResizeObserver?.disconnect?.();
+            if (typeof ResizeObserver === 'function') {
+                this._tocResizeObserver = new ResizeObserver(() => this._layoutTOCOrbitItems(tocList));
+                this._tocResizeObserver.observe(tocList);
+            }
+        }
+        const tocRoot = document.querySelector('.phone-view-current .diary-toc');
+        if (tocRoot) tocRoot.onclick = event => {
+            if (!this.tocManageMode) return;
+            if (event.target.closest('.diary-toc-header, .diary-toc-item')) return;
+            this._setTOCManageMode(false);
+        };
         const deleteSelectedBtn = document.getElementById('diary-delete-selected');
         if (deleteSelectedBtn) deleteSelectedBtn.onclick = () => {
             const entries = this._sortEntries(this.app.diaryData.getEntries());
@@ -299,8 +470,7 @@ export class DiaryView {
         const deleteAllBtn = deleteSelectedBtn;
 
         const enterManageMode = () => {
-            this.tocManageMode = true;
-            this.render();
+            this._setTOCManageMode(true);
         };
         const enterManageModeForItem = (entryId) => {
             const safeId = String(entryId || '');
@@ -318,7 +488,8 @@ export class DiaryView {
             alert('请先勾选日记');
             return false;
         };
-        document.getElementById('diary-toc-select-all')?.addEventListener('click', () => {
+        const selectAllBtn = document.getElementById('diary-toc-select-all');
+        if (selectAllBtn) selectAllBtn.onclick = () => {
             const entries = this.app.diaryData.getEntries();
             const sortedEntries = this._sortEntries(entries);
             const allSelected = sortedEntries.length > 0 && sortedEntries.every(entry => this.tocSelectedIds.has(String(entry.id)));
@@ -327,32 +498,32 @@ export class DiaryView {
             } else {
                 sortedEntries.forEach(entry => this.tocSelectedIds.add(String(entry.id)));
             }
-            this.render();
-        });
-        document.getElementById('diary-toc-hide-selected')?.addEventListener('click', () => {
+            syncTocSelectionUI();
+        };
+        const hideSelectedBtn = document.getElementById('diary-toc-hide-selected');
+        if (hideSelectedBtn) hideSelectedBtn.onclick = () => {
             if (!ensureSelection()) return;
             this.app.diaryData.setEntriesOfflineHidden(selectedIds(), true);
             this.tocSelectedIds.clear();
             this.render();
-        });
-        document.getElementById('diary-toc-show-selected')?.addEventListener('click', () => {
+        };
+        const showSelectedBtn = document.getElementById('diary-toc-show-selected');
+        if (showSelectedBtn) showSelectedBtn.onclick = () => {
             if (!ensureSelection()) return;
             this.app.diaryData.setEntriesOfflineHidden(selectedIds(), false);
             this.tocSelectedIds.clear();
             this.render();
-        });
-        document.getElementById('diary-toc-manage-done')?.addEventListener('click', () => {
-            this.tocSelectedIds.clear();
-            this.tocManageMode = false;
-            this.render();
-        });
+        };
+        const manageDoneBtn = document.getElementById('diary-toc-manage-done');
+        if (manageDoneBtn) manageDoneBtn.onclick = () => {
+            this._setTOCManageMode(false);
+        };
         document.querySelectorAll('.diary-toc-item').forEach(item => {
             // 🔥 防止重复绑定定时器事件
             if (item.dataset.bound) return;
             item.dataset.bound = 'true';
 
             const actionsDiv = item.querySelector('.diary-toc-item-actions');
-            const editBtn = item.querySelector('.diary-toc-item-edit');
             const deleteBtn = item.querySelector('.diary-toc-item-delete');
             const selectInput = item.querySelector('.diary-toc-select');
 
@@ -370,33 +541,54 @@ export class DiaryView {
                 };
             }
 
-            item.addEventListener('mousedown', (e) => {
+            item.addEventListener('pointerdown', (e) => {
+                clearPressTimer();
+                if (e.pointerType === 'touch') lastTouchTime = Date.now();
+                if (!e.isPrimary || e.button !== 0) {
+                    cancelPressForScroll();
+                    return;
+                }
+                suppressPressClick = false;
                 if (e.target.closest('.diary-toc-item-actions') || e.target.closest('.diary-toc-select')) return;
+                pressStart = { x: e.clientX, y: e.clientY, id: e.pointerId };
                 longPressTimer = setTimeout(() => {
+                    clearPressTimer();
+                    if (!pressStart || !item.isConnected) return;
+                    suppressPressClick = true;
+                    pressStart = null;
                     enterManageModeForItem(item.dataset.id);
-                }, 1000); 
+                }, e.pointerType === 'touch' ? 650 : 1000);
             });
 
-            item.addEventListener('touchstart', (e) => {
-                if (e.target.closest('.diary-toc-item-actions') || e.target.closest('.diary-toc-select')) return;
-                longPressTimer = setTimeout(() => {
-                    enterManageModeForItem(item.dataset.id);
-                }, 500); 
-            });
-
-            const clearTimer = () => clearTimeout(longPressTimer);
-            item.addEventListener('mouseup', clearTimer);
-            item.addEventListener('mouseleave', clearTimer);
-            item.addEventListener('touchend', clearTimer);
-            item.addEventListener('touchcancel', clearTimer);
+            item.addEventListener('pointermove', (e) => {
+                if (!pressStart || e.pointerId !== pressStart.id) return;
+                if (Math.hypot(e.clientX - pressStart.x, e.clientY - pressStart.y) > 8) {
+                    cancelPressForScroll();
+                }
+            }, { passive: true });
+            const endPress = () => {
+                clearPressTimer();
+                pressStart = null;
+            };
+            item.addEventListener('pointerup', endPress);
+            item.addEventListener('pointerleave', endPress);
+            item.addEventListener('pointercancel', cancelPressForScroll);
 
             item.addEventListener('contextmenu', (e) => {
                 e.preventDefault();
+                // 触屏只使用上面的计时器，避免系统长按菜单绕过滑动取消。
+                if (e.pointerType === 'touch' || Date.now() - lastTouchTime < 1500) return;
+                clearPressTimer();
                 enterManageModeForItem(item.dataset.id);
             });
 
             // 🔥 核心：点击事件改为 onclick
             item.onclick = (e) => {
+                if (suppressPressClick) {
+                    suppressPressClick = false;
+                    e.preventDefault();
+                    return;
+                }
                 if (e.target.closest('.diary-toc-item-actions') || e.target.closest('.diary-toc-select')) return;
                 if (this.tocManageMode) {
                     const id = String(item.dataset.id || '');
@@ -415,11 +607,6 @@ export class DiaryView {
                 this.currentView = 'page';
                 this.settingsPanelOpen = false;
                 this.render();
-            };
-
-            if (editBtn) editBtn.onclick = (e) => {
-                e.stopPropagation();
-                this._openEditDialog(editBtn.dataset.id);
             };
 
             if (deleteBtn) deleteBtn.onclick = (e) => {
@@ -445,22 +632,18 @@ export class DiaryView {
 
         const lineHeight = data.getGlobalLineHeight();
         const fontSize = data.getGlobalFontSize();
-        const pageBg = data.getPageBg(entry.id) || data.getGlobalBg();
         const enterClass = this.isBackNav ? '' : 'diary-view-enter';
 
-        const bgHtml = pageBg ? `<div class="diary-page-bg" style="background-image: url('${pageBg}');"></div>` : '';
-        const bodyClass = pageBg ? 'diary-page-body has-bg' : 'diary-page-body';
         const parsedDiary = data.parseDiaryContent(entry.content);
         const diaryTitle = parsedDiary.title || '无标题';
         const diaryPhotos = data.normalizeEntryPhotos(entry);
         if (diaryPhotos.length) data.saveEntries();
 
         const html = `
-            <div class="diary-app">
+            <div class="diary-app diary-app-reading" style="${this._appearanceStyle()}">
                 <div class="diary-page ${enterClass}">
                     <div class="diary-page-status-safe" aria-hidden="true"></div>
-                    ${bgHtml}
-                    <div class="${bodyClass}" id="diary-page-body">
+                    <div class="diary-page-body" id="diary-page-body">
                         ${this._renderBujoDiaryPage(entry, parsedDiary, { fontSize, lineHeight })}
                     </div>
                 </div>
@@ -490,7 +673,50 @@ export class DiaryView {
             this.render();
         };
 
+        const exportBtn = document.getElementById('diary-page-export');
+        if (exportBtn) exportBtn.onclick = () => this._exportDiaryLongImage(exportBtn);
+
         this._bindDiaryPhotoEvents();
+    }
+
+    async _exportDiaryLongImage(button) {
+        if (this._isExportingDiary) return;
+        const page = button?.closest('.diary-page');
+        if (!page) return;
+        const shell = this.app.phoneShell;
+        const entry = this.app.diaryData.getEntry(this.currentEntryId);
+        const title = this.app.diaryData.parseDiaryContent(entry?.content || '').title || '日记';
+        this._isExportingDiary = true;
+        button.disabled = true;
+        button.setAttribute('aria-busy', 'true');
+        let imageUrl = '';
+        try {
+            shell.showNotification?.('日记长图', '正在生成整篇日记，请稍候…', '♡');
+            const { captureDiarySnapshot } = await import('./diary-snapshot.js?r=20261107-diary-colors-2');
+            const { blob } = await captureDiarySnapshot(page);
+            imageUrl = URL.createObjectURL(blob);
+            const filename = `日记-${title}-${Date.now()}.png`;
+            shell.showImageViewer(imageUrl, { alt: `${title} · 日记长图`, downloadName: filename });
+            const overlay = shell.container?.querySelector('.phone-image-viewer-overlay');
+            if (!overlay) throw new Error('无法打开长图预览');
+            // 预览关闭后释放临时图片；不把生成的图片存入聊天或设置。
+            const previewUrl = imageUrl;
+            const observer = new MutationObserver(() => {
+                if (overlay.isConnected) return;
+                observer.disconnect();
+                URL.revokeObjectURL(previewUrl);
+            });
+            observer.observe(overlay.parentNode, { childList: true });
+            imageUrl = '';
+            shell.showNotification?.('日记长图', '长图已生成，点击预览右上角下载保存', '♡');
+        } catch (error) {
+            if (imageUrl) URL.revokeObjectURL(imageUrl);
+            shell.showNotification?.('日记长图', String(error?.message || '生成失败，请重试'), '❌');
+        } finally {
+            this._isExportingDiary = false;
+            button.disabled = false;
+            button.removeAttribute('aria-busy');
+        }
     }
 
     _bindDiaryPhotoEvents() {
@@ -603,7 +829,9 @@ export class DiaryView {
             const displayUrl = imageUrl && status === 'done'
                 ? imageUrl
                 : this._getDiaryFallbackPhotoUrl(entry, photo, index);
-            const imageHtml = `<img class="diary-photo-img" src="${this._escapeAttr(displayUrl)}" alt="${prompt || reason || '日记照片'}" loading="lazy">`;
+            const imageHtml = status === 'loading' || status === 'failed'
+                ? '<div class="diary-photo-placeholder diary-photo-developing" aria-hidden="true"></div>'
+                : `<img class="diary-photo-img" src="${this._escapeAttr(displayUrl)}" alt="${prompt || reason || '日记照片'}" loading="eager" decoding="async" draggable="false">`;
             const statusHtml = status === 'failed'
                 ? `<div class="diary-photo-status diary-photo-status-error">生成失败，点↻重试</div>`
                 : (status === 'loading'
@@ -744,10 +972,15 @@ export class DiaryView {
                 <div class="diary-bujo-divider">diary content</div>
 
                 <div class="diary-page-content diary-bujo-content" id="diary-page-content" style="font-size: ${options.fontSize}px; line-height: ${options.lineHeight};">
-                    ${contentHtml || '<span style="color:#baa;">（空白页）</span>'}
+                    ${contentHtml || '<span class="diary-empty-page">（空白页）</span>'}
                 </div>
 
-                ${signature ? `<div class="diary-bujo-signature"><span>${this._escapeHtml(signature)}</span></div>` : ''}
+                <div class="diary-bujo-footer">
+                    <button class="diary-bujo-nav-btn diary-bujo-export-btn" id="diary-page-export" type="button" title="保存日记长图" aria-label="保存日记长图" data-diary-export-ignore>
+                        <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 20s-8-5-8-11a4.5 4.5 0 0 1 8-2.8A4.5 4.5 0 0 1 20 9c0 6-8 11-8 11Z"/></svg>
+                    </button>
+                    ${signature ? `<div class="diary-bujo-signature"><span>${this._escapeHtml(signature)}</span></div>` : ''}
+                </div>
             </div>
         `;
     }
@@ -787,6 +1020,7 @@ export class DiaryView {
         const autoSettings = this.app.diaryData.getAutoSettings();
         const autoEnabled = autoSettings.autoEnabled || false;
         const autoFloor = autoSettings.autoFloor || 50;
+        const manualBatchSize = autoSettings.manualBatchSize || 50;
         const batchMode = autoSettings.batchMode !== false;
         
         const context = (typeof SillyTavern !== 'undefined' && SillyTavern.getContext) ? SillyTavern.getContext() : null;
@@ -802,7 +1036,7 @@ export class DiaryView {
         const useDiaryWorldbook = window.VirtualPhone?.worldbookManager?.getEnabled?.('diary') ?? true;
 
         const html = `
-            <div class="diary-app">
+            <div class="diary-app" style="${this._appearanceStyle()}">
                 <div class="diary-settings-view ${enterClass}">
                     <div class="diary-toc-header">
                         <div class="diary-toc-title">日记设置</div>
@@ -836,20 +1070,25 @@ export class DiaryView {
                             </div>
                         </div>
 
-                        <!-- 背景图设置 -->
                         <div class="diary-s-section">
-                            <div class="diary-s-section-title">背景图设置</div>
-                            <div class="diary-s-desc">自定义日记各页面的背景图片</div>
-                            <div class="diary-s-btn-row" style="margin-top: 8px; justify-content: flex-start;">
+                            <div class="diary-s-section-title">日记配色</div>
+                            <div class="diary-s-desc">独立设置日记文字与纸张颜色，封面、目录及装饰线条同步文字颜色。</div>
+                            ${this._renderColorControl('日记文字颜色', 'text', DIARY_TEXT_COLOR_KEY, DIARY_TEXT_COLOR_DEFAULT)}
+                            ${this._renderColorControl('正文背景颜色', 'paper', DIARY_PAPER_COLOR_KEY, DIARY_PAPER_COLOR_DEFAULT)}
+                            <button type="button" class="diary-s-btn" id="diary-colors-reset">恢复默认配色</button>
+                        </div>
+
+                        <div class="diary-s-section">
+                            <div class="diary-s-section-title">封面与目录背景</div>
+                            <div class="diary-s-desc">封面与目录背景原图上传，不压缩画质；随页面宽高铺满，比例不同时会有拉伸。日记正文背景由上方颜色控制。</div>
+                            <div class="diary-s-btn-row diary-background-upload-row">
                                 <label class="diary-s-btn diary-s-btn-primary" for="diary-bg-cover">📔 封面</label>
-                                <input type="file" id="diary-bg-cover" accept="image/png, image/jpeg, image/gif, image/webp, image/*" style="display:none;">
+                                <input type="file" id="diary-bg-cover" accept="image/png, image/jpeg, image/gif, image/webp, image/*" hidden>
                                 <label class="diary-s-btn diary-s-btn-primary" for="diary-bg-toc">📋 目录</label>
-                                <input type="file" id="diary-bg-toc" accept="image/png, image/jpeg, image/gif, image/webp, image/*" style="display:none;">
-                                <label class="diary-s-btn diary-s-btn-primary" for="diary-bg-global">📄 日记</label>
-                                <input type="file" id="diary-bg-global" accept="image/png, image/jpeg, image/gif, image/webp, image/*" style="display:none;">
+                                <input type="file" id="diary-bg-toc" accept="image/png, image/jpeg, image/gif, image/webp, image/*" hidden>
                             </div>
-                            <button class="diary-s-btn diary-s-btn-warn" id="diary-bg-reset-default" style="width: 100%; margin-top: 8px;">
-                                恢复默认背景并清理上传文件
+                            <button type="button" class="diary-s-btn diary-s-btn-warn diary-background-reset" id="diary-bg-reset-default">
+                                恢复默认封面与目录背景
                             </button>
                         </div>
 
@@ -874,7 +1113,7 @@ export class DiaryView {
                             </div>
                             <div class="diary-s-row">
                                 <span class="diary-s-label">每批楼层数</span>
-                                <input type="number" id="diary-batch-size" min="10" max="200" value="${autoFloor}" class="diary-s-input" style="width: 70px;">
+                                <input type="number" id="diary-batch-size" min="10" max="200" value="${manualBatchSize}" class="diary-s-input" style="width: 70px;">
                             </div>
                             <div class="diary-s-desc" style="opacity: 0.6; display: flex; align-items: center; gap: 8px; margin-top: 4px;">当前总楼层: ${totalFloor}，上次记录到: <input type="number" id="diary-manual-last-input" min="0" max="${totalFloor}" value="${displayLastIndex}" class="diary-s-input" style="width: 55px; height: 22px; padding: 0 4px; font-size: 11px;"><button class="diary-s-btn diary-s-btn-primary" id="diary-manual-last-save" style="padding: 2px 8px; font-size: 11px; min-width: auto;">修正</button></div>
                             <button class="diary-s-btn diary-s-btn-primary" id="diary-manual-run" style="width: 100%; margin-top: 8px; padding: 10px;">
@@ -944,7 +1183,7 @@ export class DiaryView {
                             <div class="phone-prompt-fold" data-default-open="false">
                                 <div class="phone-prompt-fold-header">
                                     <div class="phone-prompt-fold-main">
-                                        <div class="phone-prompt-fold-title">📔 日记生成提示词</div>
+                                        <div class="phone-prompt-fold-title">📔 日记提示词</div>
                                         <div class="phone-prompt-fold-desc">默认折叠，展开后可编辑完整提示词。</div>
                                     </div>
                                     <i class="fa-solid fa-chevron-right phone-prompt-fold-arrow"></i>
@@ -959,6 +1198,10 @@ export class DiaryView {
                                     </div>
                                 </div>
                             </div>
+                            <button type="button" class="diary-s-btn diary-s-btn-primary diary-import-entry-btn" id="diary-open-import">
+                                <i class="fa-solid fa-file-import" aria-hidden="true"></i>
+                                批量导入日记
+                            </button>
                         </div>
 
                     </div>
@@ -1000,73 +1243,60 @@ export class DiaryView {
             this.tocOrder = e.target.checked ? 'desc' : 'asc';
         };
 
-        const bgCover = document.getElementById('diary-bg-cover');
-        if (bgCover) bgCover.onchange = async (e) => {
-            const file = e.target.files[0];
-            if (!file) return;
-            e.target.value = '';
-            const base64 = await this._processImage(file);
-            if (base64) {
-                try {
-                    await this.app.diaryData.setCoverBg(base64);
-                    this.render();
-                    alert('✅ 封面背景已成功上传到酒馆服务器');
-                } catch (err) {
-                    alert('❌ 封面背景上传失败：' + (err?.message || err));
-                }
-            }
+        const settingsRoot = document.getElementById('diary-settings-back')?.closest('.diary-app');
+        const data = this.app.diaryData;
+        const previewColor = (color, kind) => {
+            settingsRoot?.style.setProperty(kind === 'text' ? '--diary-text-primary' : '--diary-paper-color', color);
         };
-
-        const bgToc = document.getElementById('diary-bg-toc');
-        if (bgToc) bgToc.onchange = async (e) => {
-            const file = e.target.files[0];
-            if (!file) return;
-            e.target.value = '';
-            const base64 = await this._processImage(file);
-            if (base64) {
-                try {
-                    await this.app.diaryData.setTocBg(base64);
-                    this.render();
-                    alert('✅ 目录背景已成功上传到酒馆服务器');
-                } catch (err) {
-                    alert('❌ 目录背景上传失败：' + (err?.message || err));
-                }
+        bindPhoneColorPickers(settingsRoot, {
+            storage: data.storage,
+            previewColor,
+            onError: label => this.app.phoneShell.showNotification?.('保存失败', `${label}未保存`, '⚠️')
+        });
+        document.getElementById('diary-colors-reset')?.addEventListener('click', async () => {
+            await data.storage.set(DIARY_TEXT_COLOR_KEY, DIARY_TEXT_COLOR_DEFAULT);
+            await data.storage.set(DIARY_PAPER_COLOR_KEY, DIARY_PAPER_COLOR_DEFAULT);
+            for (const trigger of settingsRoot.querySelectorAll('[data-color-storage-key]')) {
+                const color = trigger.dataset.colorDefault;
+                trigger.dataset.color = color;
+                trigger.querySelector('.yzp-frame-color-control-swatch')?.style.setProperty('--yzp-frame-control-color', color);
+                trigger.querySelector('.yzp-frame-color-control-value').textContent = color;
+                previewColor(color, trigger.dataset.colorPreviewKind);
             }
-        };
+        });
 
-        const bgGlobal = document.getElementById('diary-bg-global');
-        if (bgGlobal) bgGlobal.onchange = async (e) => {
-            const file = e.target.files[0];
-            if (!file) return;
-            e.target.value = '';
-            const base64 = await this._processImage(file);
-            if (base64) {
+        const bindBackgroundUpload = (inputId, setter, successMessage) => {
+            const input = document.getElementById(inputId);
+            if (!input) return;
+            input.onchange = async event => {
+                const file = event.target.files?.[0];
+                event.target.value = '';
+                if (!file) return;
                 try {
-                    await this.app.diaryData.setGlobalBg(base64);
-                    this.render();
-                    alert('✅ 日记默认背景已成功上传到酒馆服务器');
-                } catch (err) {
-                    alert('❌ 日记默认背景上传失败：' + (err?.message || err));
+                    await setter(file);
+                    this.app.phoneShell.showNotification?.('上传成功', successMessage, '✅');
+                } catch (error) {
+                    this.app.phoneShell.showNotification?.('上传失败', error?.message || '请重试', '⚠️');
                 }
-            }
+            };
         };
+        bindBackgroundUpload('diary-bg-cover', value => data.setCoverBg(value), '封面背景已更新');
+        bindBackgroundUpload('diary-bg-toc', value => data.setTocBg(value), '目录背景已更新');
 
-        const bgResetDefault = document.getElementById('diary-bg-reset-default');
-        if (bgResetDefault) bgResetDefault.onclick = async () => {
-            if (!confirm('确定恢复默认日记背景，并清理已上传的封面、目录、日记背景文件吗？')) return;
+        document.getElementById('diary-bg-reset-default')?.addEventListener('click', async event => {
+            const button = event.currentTarget;
+            if (!confirm('确定恢复默认封面与目录背景，并清理对应的上传文件吗？')) return;
+            button.disabled = true;
             try {
-                bgResetDefault.disabled = true;
-                bgResetDefault.textContent = '正在恢复...';
-                const result = await this.app.diaryData.resetDefaultBackgrounds();
+                const result = await data.resetDefaultBackgrounds();
                 result?.cleanup?.();
-                this.render();
-                alert(`✅ 已恢复默认背景，并开始清理 ${result?.cleanupCount || 0} 个上传文件`);
-            } catch (err) {
-                bgResetDefault.disabled = false;
-                bgResetDefault.textContent = '恢复默认背景并清理上传文件';
-                alert('❌ 恢复默认背景失败：' + (err?.message || err));
+                this.app.phoneShell.showNotification?.('已恢复', '封面与目录已恢复默认背景', '✅');
+            } catch (error) {
+                this.app.phoneShell.showNotification?.('恢复失败', error?.message || '请重试', '⚠️');
+            } finally {
+                button.disabled = false;
             }
-        };
+        });
 
         const manualRun = document.getElementById('diary-manual-run');
         if (manualRun) manualRun.onclick = async () => {
@@ -1113,6 +1343,9 @@ export class DiaryView {
             this._setDiaryGenerationState({
                 running: true,
                 stopping: false,
+                done: false,
+                stopped: false,
+                error: false,
                 status: '初始化中...',
                 current: 0,
                 total: 1,
@@ -1121,14 +1354,20 @@ export class DiaryView {
             this._syncDiaryGenerationStatusUI();
 
             try {
+                let generatedCount = 0;
                 const batchModeEnabled = document.getElementById('diary-s-batch')?.checked !== false;
                 const batchSizeInput = document.getElementById('diary-batch-size');
                 const batchSize = parseInt(batchSizeInput?.value) || 50;
                 const data = this.app.diaryData;
+                const isBatched = batchModeEnabled && (end - start) > batchSize;
 
-                if (batchModeEnabled && (end - start) > batchSize) {
-                    await data.batchGenerateDiary(start, end, batchSize, (current, total, status) => {
+                if (isBatched) {
+                    await data.batchGenerateDiary(start, end, batchSize, (current, total, status, completedBatch) => {
                         if (isStaleRun()) return;
+                        if (completedBatch) {
+                            const shell = window.VirtualPhone?.phoneShell || this.app.phoneShell;
+                            shell?.showNotification?.('日记', `第 ${current}/${total} 批完成，本批新增 ${completedBatch.count} 篇（${completedBatch.startIndex}-${completedBatch.endIndex} 层）`, '📱');
+                        }
                         this._setDiaryGenerationState({
                             running: true,
                             stopping: false,
@@ -1149,6 +1388,7 @@ export class DiaryView {
                     this._syncDiaryGenerationStatusUI();
                     const diaries = await data.callAIToWriteDiary(start, end);
                     if (isStaleRun() || this.app.diaryData.stopBatch) return;
+                    generatedCount = Array.isArray(diaries) ? diaries.length : 0;
                     for (const diary of diaries) {
                         data.addEntry({
                             content: diary.content,
@@ -1177,9 +1417,12 @@ export class DiaryView {
                         stopping: false,
                         done: true,
                         stopped: false,
+                        error: false,
                         status: '生成完成！',
                         finishedAt: Date.now()
                     });
+                    const shell = window.VirtualPhone?.phoneShell || this.app.phoneShell;
+                    if (!isBatched) shell?.showNotification?.('日记', `手动写日记完成，新增 ${generatedCount} 篇`, '📱');
                 }
                 this._syncDiaryGenerationStatusUI();
             } catch (err) {
@@ -1201,6 +1444,8 @@ export class DiaryView {
                 this._setDiaryGenerationState({
                     running: false,
                     stopping: false,
+                    done: false,
+                    stopped: false,
                     error: true,
                     status: `失败: ${err.message}`,
                     finishedAt: Date.now()
@@ -1224,8 +1469,6 @@ export class DiaryView {
             const val = Math.max(10, Math.min(9999, parseInt(e.target.value) || 50));
             e.target.value = val;
             this.app.diaryData.setAutoSettings({ autoFloor: val });
-            const batchSizeInput = document.getElementById('diary-batch-size');
-            if (batchSizeInput) batchSizeInput.value = val;
         };
 
         const batchModeToggle = document.getElementById('diary-s-batch');
@@ -1237,9 +1480,7 @@ export class DiaryView {
         if (batchSizeInput) batchSizeInput.onchange = (e) => {
             const val = Math.max(10, Math.min(200, parseInt(e.target.value) || 50));
             e.target.value = val;
-            this.app.diaryData.setAutoSettings({ autoFloor: val });
-            const autoFloorInput = document.getElementById('diary-s-floor');
-            if (autoFloorInput) autoFloorInput.value = val;
+            this.app.diaryData.setAutoSettings({ manualBatchSize: val });
         };
 
         // 🔥 新增：手动日记修正楼层按钮点击事件
@@ -1301,6 +1542,12 @@ export class DiaryView {
                     alert(`⚠️ ${e?.message || '请先新增预设再保存'}`);
                 }
             }
+        };
+
+        const openImportBtn = document.getElementById('diary-open-import');
+        if (openImportBtn) openImportBtn.onclick = () => {
+            this.currentView = 'import';
+            this.render();
         };
 
         const promptReset = document.getElementById('diary-s-prompt-reset');
@@ -1402,7 +1649,7 @@ export class DiaryView {
         if (!statusEl) return;
 
         if (state?.done) {
-            statusEl.textContent = '✅ 生成完成！';
+            statusEl.textContent = '';
             return;
         }
 
@@ -1451,7 +1698,7 @@ export class DiaryView {
         const diaryTitle = this._extractTitle(entry.content);
 
         const html = `
-            <div class="diary-app">
+            <div class="diary-app" style="${this._appearanceStyle()}">
                 <div class="diary-edit-view">
                     <div class="diary-edit-header">
                         <div class="diary-edit-title">${this._escapeHtml(diaryTitle)}</div>
@@ -1497,11 +1744,11 @@ export class DiaryView {
 
     renderNewEntry() {
         const html = `
-            <div class="diary-app">
+            <div class="diary-app" style="${this._appearanceStyle()}">
                 <div class="diary-edit-view diary-new-view">
-                    <div class="diary-page-header">
-                        <button class="diary-page-back" id="diary-new-cancel" title="取消">✕</button>
-                        <div class="diary-page-date">新增日记</div>
+                    <div class="diary-compose-header">
+                        <button type="button" class="diary-compose-cancel" id="diary-new-cancel" title="取消" aria-label="取消">✕</button>
+                        <div class="diary-compose-title">新增日记</div>
                         <button class="diary-edit-save-btn" id="diary-new-save">保存</button>
                     </div>
                     <div class="diary-edit-body">
@@ -1546,11 +1793,11 @@ export class DiaryView {
 
     renderImport() {
         const html = `
-            <div class="diary-app">
+            <div class="diary-app" style="${this._appearanceStyle()}">
                 <div class="diary-edit-view diary-import-view">
-                    <div class="diary-page-header">
-                        <button class="diary-page-back" id="diary-import-cancel" title="取消">✕</button>
-                        <div class="diary-page-date">批量导入</div>
+                    <div class="diary-compose-header">
+                        <button type="button" class="diary-compose-cancel" id="diary-import-cancel" title="取消" aria-label="取消">✕</button>
+                        <div class="diary-compose-title">批量导入</div>
                         <button class="diary-edit-save-btn" id="diary-import-save">导入</button>
                     </div>
                     <div class="diary-import-body">
@@ -1624,7 +1871,7 @@ export class DiaryView {
 
         const cancelBtn = document.getElementById('diary-import-cancel');
         if (cancelBtn) cancelBtn.onclick = () => {
-            this.currentView = 'toc';
+            this.currentView = 'settings';
             this.isBackNav = true;
             this.render();
         };
@@ -1661,56 +1908,6 @@ export class DiaryView {
     }
 
     // ==================== 图片处理与杂项 ====================
-
-    async _processImage(file) {
-        try {
-            try {
-                const { ImageCropper } = await import('../settings/image-cropper.js');
-                const exportFormat = file.type === 'image/png' ? 'image/png' : 'image/jpeg';
-                const cropper = new ImageCropper({
-                    title: '裁剪图片',
-                    outputWidth: 600,
-                    outputHeight: 1050,
-                    outputFormat: exportFormat,
-                    quality: exportFormat === 'image/png' ? undefined : 0.6,
-                    maxFileSize: 5 * 1024 * 1024
-                });
-                return await cropper.open(file);
-            } catch (cropErr) {
-                return await this._compressImage(file);
-            }
-        } catch (err) {
-            if (err.message !== '用户取消') {
-                console.error('[DiaryView] 图片处理失败:', err);
-            }
-            return null;
-        }
-    }
-
-    _compressImage(file) {
-        return new Promise((resolve, reject) => {
-            const reader = new FileReader();
-            reader.onload = (e) => {
-                const img = new Image();
-                img.onload = () => {
-                    const canvas = document.createElement('canvas');
-                    const maxW = 600;
-                    const scale = Math.min(1, maxW / img.width);
-                    canvas.width = img.width * scale;
-                    canvas.height = img.height * scale;
-                    const ctx = canvas.getContext('2d');
-                    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-                    const exportFormat = file.type === 'image/png' ? 'image/png' : 'image/jpeg';
-                    const quality = exportFormat === 'image/png' ? undefined : 0.6;
-                    resolve(canvas.toDataURL(exportFormat, quality));
-                };
-                img.onerror = reject;
-                img.src = e.target.result;
-            };
-            reader.onerror = reject;
-            reader.readAsDataURL(file);
-        });
-    }
 
     _getPromptManager() {
         const pm = window.VirtualPhone?.promptManager;
@@ -1777,7 +1974,7 @@ export class DiaryView {
 
     _formatContent(content) {
         const blocks = this._formatContentParts(content).filter(part => part !== '__DIARY_PHOTO__');
-        return `<div class="diary-text-body">${blocks.join('') || '<span style="color:#baa;">（空白页）</span>'}</div>`;
+        return `<div class="diary-text-body">${blocks.join('') || '<span class="diary-empty-page">（空白页）</span>'}</div>`;
     }
 
     _formatContentParts(content) {

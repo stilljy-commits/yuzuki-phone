@@ -96,6 +96,11 @@ test('peer-first works in an empty chat without creating a user message or consu
     finally { globalThis.document=oldDocument; }
     assert.equal(request[0],'');assert.equal(request[1],'empty');assert.equal(request[2].peerFirst,true);
     assert.equal(view.inputText,'尚未发送的草稿');assert.equal(view.pendingChatIds.size,0);
+    const instruction = view._buildSingleChatFinalInstruction({
+        chatName: '小月', userName: '玩家', peerFirst: true, latestUserInput: view.inputText,
+    });
+    assert.match(instruction, /本轮用户没有发消息/);
+    assert.doesNotMatch(instruction, /用户最新输入|尚未发送的草稿/);
 });
 
 test('peer-first refuses to bypass offline mode or a pending reply', async () => {

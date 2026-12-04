@@ -13,8 +13,8 @@
 // 📔 日记APP - 核心控制器
 // ========================================
 
-import { DiaryData } from './diary-data.js?v=20261021-user-real-name';
-import { DiaryView } from './diary-view.js';
+import { DiaryData } from './diary-data.js?v=20261110-batch-notifications';
+import { DiaryView } from './diary-view.js?r=20261114-hidden-state';
 
 export class DiaryApp {
     constructor(phoneShell, storage) {
@@ -25,10 +25,20 @@ export class DiaryApp {
 
         // 监听滑动返回
         window.addEventListener('phone:swipeBack', (event) => this.handleSwipeBack(event));
+        window.addEventListener('phone:goHome', () => {
+            this.diaryView.cancelPendingCover();
+            this.diaryView._setTOCManageMode(false);
+        });
+        window.addEventListener('phone:openApp', event => {
+            if (event?.detail?.appId !== 'diary') {
+                this.diaryView.cancelPendingCover();
+                this.diaryView._setTOCManageMode(false);
+            }
+        });
     }
 
     render() {
-        this.diaryView.render();
+        return this.diaryView.render();
     }
 
     handleSwipeBack(event) {
@@ -70,7 +80,9 @@ export class DiaryApp {
     
     // 清空缓存（切换聊天时调用）
     clearCache() {
+        this.diaryView.cancelPendingCover();
         this.diaryData.clearCache();
+        this.diaryView._setTOCManageMode(false);
         this.diaryView.currentView = 'cover';
         this.diaryView.currentEntryId = null;
     }

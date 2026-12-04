@@ -12,8 +12,12 @@
 // ========================================
 // 📔 日记数据引擎 - 存储与AI调用
 // ========================================
+import { readDiaryAppearance } from './diary-theme.js';
 import { applyPhoneTagFilter } from '../../config/tag-filter.js';
 import { extractImagePromptItems, removeImagePromptItems } from '../../config/image-prompt-format.js';
+
+export const DEFAULT_DIARY_COVER_BG = new URL('../../phone/rjfm.jpg', import.meta.url).href;
+export const DEFAULT_DIARY_TOC_BG = new URL('../../phone/rjml.jpg', import.meta.url).href;
 
 export class DiaryData {
     constructor(storage) {
@@ -90,120 +94,81 @@ export class DiaryData {
         this.storage.set('diary_settings', JSON.stringify(this._settings || {}));
     }
 
-   // ==================== 背景图管理 ====================
+    getAppearance() {
+        return readDiaryAppearance(this.storage);
+    }
 
-    // 🔥 核心魔法：将 base64 图片转换为实体文件并上传到酒馆的 backgrounds 文件夹
-    async _uploadImageToServer(base64, type) {
-        if (!base64 || !base64.startsWith('data:image')) return base64; // 如果已经是链接则跳过
+    async _uploadImageToServer(image, type) {
+        const isFile = typeof Blob !== 'undefined' && image instanceof Blob;
+        if (!isFile && (!image || !image.startsWith('data:image'))) return image;
         try {
-            const uploadedUrl = await window.VirtualPhone?.imageManager?.uploadDataUrl?.(base64, `diary_${type}`);
+            const manager = window.VirtualPhone?.imageManager;
+            const uploadedUrl = isFile
+                ? await manager?.uploadOriginalImage?.(image, `diary_${type}`)
+                : await manager?.uploadDataUrl?.(image, `diary_${type}`);
             if (!uploadedUrl) throw new Error('图片上传管理器未初始化');
             return uploadedUrl;
-        } catch (e) {
-            console.error('[Diary] 上传图片到服务器文件夹失败:', e);
-            throw e instanceof Error ? e : new Error('上传失败');
+        } catch (error) {
+            console.error('[Diary] 上传背景图片失败:', error);
+            throw error instanceof Error ? error : new Error('上传失败');
         }
     }
 
-    getPageBg(entryId) {
-        const settings = this.getSettings();
-        return settings[`bg_${entryId}`] || null;
-    }
-
-    async setPageBg(entryId, base64) {
-        const settings = this.getSettings();
-        const oldUrl = String(settings[`bg_${entryId}`] || '').trim();
-        let nextUrl = '';
-        if (base64) {
-            nextUrl = await this._uploadImageToServer(base64, `page_${entryId}`);
-            settings[`bg_${entryId}`] = nextUrl;
-        } else {
-            delete settings[`bg_${entryId}`];
+    _getLegacyBackground(key) {
+        try {
+            return localStorage.getItem(key) || null;
+        } catch (error) {
+            return null;
         }
-        this.saveSettings();
-        this._cleanupReplacedDiaryImage(oldUrl, nextUrl);
-    }
-
-    getGlobalBg() {
-        // 优先读取服务器存储的路径，如果没有则兼容读取旧版的本地缓存防止丢失
-        return this.storage.get('global_diary_bg_global') || localStorage.getItem('diary_shared_bg_global') || null;
-    }
-
-    async setGlobalBg(base64) {
-        const oldUrl = String(this.storage.get('global_diary_bg_global') || '').trim();
-        let nextUrl = '';
-        if (base64) {
-            nextUrl = await this._uploadImageToServer(base64, 'global');
-            // 使用 storage.set 会存入酒馆服务器的 settings.json 中，突破浏览器限制
-            this.storage.set('global_diary_bg_global', nextUrl);
-        } else {
-            this.storage.remove('global_diary_bg_global');
-        }
-        this._cleanupReplacedDiaryImage(oldUrl, nextUrl);
     }
 
     getCoverBg() {
-        return this.storage.get('global_diary_bg_cover') || localStorage.getItem('diary_shared_bg_cover') || null;
+        return this.storage.get('global_diary_bg_cover') || this._getLegacyBackground('diary_shared_bg_cover') || DEFAULT_DIARY_COVER_BG;
     }
 
-    async setCoverBg(base64) {
-        const oldUrl = String(this.storage.get('global_diary_bg_cover') || '').trim();
-        let nextUrl = '';
-        if (base64) {
-            nextUrl = await this._uploadImageToServer(base64, 'cover');
-            this.storage.set('global_diary_bg_cover', nextUrl);
-        } else {
-            this.storage.remove('global_diary_bg_cover');
-        }
+    async setCoverBg(image) {
+        const oldUrl = String(this.getCoverBg() || '').trim();
+        const nextUrl = image ? await this._uploadImageToServer(image, 'cover') : '';
+        if (nextUrl) await this.storage.set('global_diary_bg_cover', nextUrl);
+        else await this.storage.remove('global_diary_bg_cover');
         this._cleanupReplacedDiaryImage(oldUrl, nextUrl);
     }
 
     getTocBg() {
-        return this.storage.get('global_diary_bg_toc') || localStorage.getItem('diary_shared_bg_toc') || null;
+        return this.storage.get('global_diary_bg_toc') || this._getLegacyBackground('diary_shared_bg_toc') || DEFAULT_DIARY_TOC_BG;
     }
 
-    async setTocBg(base64) {
-        const oldUrl = String(this.storage.get('global_diary_bg_toc') || '').trim();
-        let nextUrl = '';
-        if (base64) {
-            nextUrl = await this._uploadImageToServer(base64, 'toc');
-            this.storage.set('global_diary_bg_toc', nextUrl);
-        } else {
-            this.storage.remove('global_diary_bg_toc');
-        }
+    async setTocBg(image) {
+        const oldUrl = String(this.getTocBg() || '').trim();
+        const nextUrl = image ? await this._uploadImageToServer(image, 'toc') : '';
+        if (nextUrl) await this.storage.set('global_diary_bg_toc', nextUrl);
+        else await this.storage.remove('global_diary_bg_toc');
         this._cleanupReplacedDiaryImage(oldUrl, nextUrl);
     }
 
     async resetDefaultBackgrounds() {
-        const bgKeys = [
+        const backgrounds = [
             ['global_diary_bg_cover', 'diary_shared_bg_cover'],
-            ['global_diary_bg_toc', 'diary_shared_bg_toc'],
-            ['global_diary_bg_global', 'diary_shared_bg_global']
+            ['global_diary_bg_toc', 'diary_shared_bg_toc']
         ];
         const managedImages = [];
-
-        bgKeys.forEach(([storageKey, legacyKey]) => {
-            managedImages.push(this.storage.get(storageKey));
-            try {
-                managedImages.push(localStorage.getItem(legacyKey));
-            } catch (e) { }
-        });
-
-        await Promise.all(bgKeys.map(async ([storageKey, legacyKey]) => {
+        for (const [storageKey, legacyKey] of backgrounds) {
+            managedImages.push(this.storage.get(storageKey), this._getLegacyBackground(legacyKey));
             await this.storage.remove(storageKey);
-            try {
-                localStorage.removeItem(legacyKey);
-            } catch (e) { }
-        }));
-
+            try { localStorage.removeItem(legacyKey); } catch (error) { }
+        }
         const cleanupPaths = [...new Set(managedImages
             .map(path => this._normalizeManagedDiaryImagePath(path))
             .filter(Boolean))];
-
         return {
             cleanupCount: cleanupPaths.length,
             cleanup: () => this._cleanupManagedDiaryImages(cleanupPaths)
         };
+    }
+
+    // 旧背景仅保留路径用于删除日记时回收文件，不再渲染或上传背景。
+    getPageBg(entryId) {
+        return this.getSettings()[`bg_${entryId}`] || null;
     }
 
     // ==================== 行间距 ====================
@@ -261,6 +226,7 @@ export class DiaryData {
         return {
             autoEnabled: settings.autoEnabled === true,
             autoFloor: Math.max(10, Math.min(9999, parseInt(settings.autoFloor, 10) || 50)),
+            manualBatchSize: Math.max(10, Math.min(200, parseInt(settings.manualBatchSize, 10) || parseInt(settings.autoFloor, 10) || 50)),
             batchMode: settings.batchMode !== false
         };
     }
@@ -274,6 +240,7 @@ export class DiaryData {
 
         next.autoEnabled = next.autoEnabled === true;
         next.autoFloor = Math.max(10, Math.min(9999, parseInt(next.autoFloor, 10) || 50));
+        next.manualBatchSize = Math.max(10, Math.min(200, parseInt(next.manualBatchSize, 10) || 50));
         next.batchMode = next.batchMode !== false;
 
         this.storage.set('diary_auto_settings', JSON.stringify(next));
@@ -1339,7 +1306,7 @@ export class DiaryData {
      * @param {number} startIndex - 起始楼层
      * @param {number} endIndex - 结束楼层
      * @param {number} batchSize - 每批楼层数
-     * @param {Function} onProgress - 进度回调 (current, total, status)
+     * @param {Function} onProgress - 进度回调 (current, total, status, completedBatch?)，完成批次时附带本批篇数与楼层范围
      * @returns {Promise<Array>} 生成的日记条目数组
      */
     async batchGenerateDiary(startIndex, endIndex, batchSize = 50, onProgress = null, isAuto = false, options = {}) {
@@ -1393,7 +1360,9 @@ export class DiaryData {
                 if (isAuto) this.setAutoLastFloor(endIndex);
                 if (window.VirtualPhone?.diaryBatchProgress) window.VirtualPhone.diaryBatchProgress.current = 1;
                 setGenerationState({ running: true, status: '完成', current: 1, total: 1 });
-                if (onProgress) onProgress(1, 1, '完成');
+                const completedBatch = { count: diaries.length, startIndex, endIndex };
+                if (isAuto) this._notifyAutoDiaryGenerated(diaries.length, startIndex, endIndex, { current: 1, total: 1 });
+                if (onProgress) onProgress(1, 1, '完成', completedBatch);
             } else {
                 for (let i = 0; i < batchCount; i++) {
                     if (this.stopBatch) {
@@ -1442,6 +1411,10 @@ export class DiaryData {
                             results.push(entry);
                         }
                         if (isAuto) this.setAutoLastFloor(bEnd);
+                        if (isAuto) this._notifyAutoDiaryGenerated(diaries.length, bStart, bEnd, { current: i + 1, total: batchCount });
+                        if (onProgress) onProgress(i + 1, batchCount, `已完成 ${i + 1}/${batchCount}`, {
+                            count: diaries.length, startIndex: bStart, endIndex: bEnd
+                        });
                     } catch (err) {
                         console.error(`[DiaryData] 批次 ${i + 1} 失败:`, err);
                         setGenerationState({ running: true, error: true, status: `批次 ${i + 1} 失败: ${err.message}`, current: i, total: batchCount });
@@ -1498,8 +1471,7 @@ export class DiaryData {
 
             if (batchMode && (endIndex - startIndex) > batchSize) {
                 // 🔥 核心修改：传入 isAuto = true
-                const generatedEntries = await this.batchGenerateDiary(startIndex, endIndex, batchSize, null, true, { chatId: expectedChatId });
-                this._notifyAutoDiaryGenerated(generatedEntries.length, startIndex, endIndex);
+                await this.batchGenerateDiary(startIndex, endIndex, batchSize, null, true, { chatId: expectedChatId });
             } else {
                 if (expectedChatId && this.getCurrentChatIdentity() !== expectedChatId) return;
                 const diaries = await this.callAIToWriteDiary(startIndex, endIndex);
@@ -1524,19 +1496,22 @@ export class DiaryData {
         }
     }
 
-    _notifyAutoDiaryGenerated(count, startIndex, endIndex) {
+    _notifyAutoDiaryGenerated(count, startIndex, endIndex, batch = null) {
         const safeCount = Number(count) || 0;
-        if (safeCount <= 0) return;
+        if (safeCount <= 0 && !batch) return;
 
         const notify = window.VirtualPhone?.notify;
         if (typeof notify !== 'function') return;
 
-        notify('日记', `自动写日记完成，新增 ${safeCount} 篇`, '📱', {
+        const message = batch
+            ? `第 ${batch.current}/${batch.total} 批完成，本批新增 ${safeCount} 篇（${startIndex}-${endIndex} 层）`
+            : `自动写日记完成，新增 ${safeCount} 篇`;
+        notify('日记', message, '📱', {
             avatarText: '记',
             avatarBg: '#5b6cff',
             avatarColor: '#ffffff',
             name: '日记',
-            content: `自动写日记完成，新增 ${safeCount} 篇（${startIndex}-${endIndex} 层）`,
+            content: batch ? message : `${message}（${startIndex}-${endIndex} 层）`,
             timeText: '刚刚',
             senderKey: 'diary:auto'
         });
@@ -1603,7 +1578,7 @@ export class DiaryData {
             if (diaryPrompt) return diaryPrompt;
         }
 
-        return `请根据以下聊天记录，以${context.name2 || '角色'}的口吻写一篇日记，体现情感变化。\n\n聊天记录：\n{{chatHistory}}`;
+        return `请根据所提供的聊天记录，以${context.name2 || '角色'}的口吻写一篇日记，体现情感变化。`;
     }
 
     /**

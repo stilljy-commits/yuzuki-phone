@@ -6,6 +6,8 @@
  * ======================================================== */
 
 const STORY_OVERLAY_ROOT_ID = 'phone-story-image-overlay-root';
+// 图片占位与生成按钮共用固定 SVG，避免移动端字体图标被宿主题切换或替换。
+const STORY_IMAGE_ICON = '<svg class="phone-story-image-picture-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m3 17 5-5 4 4 4-6 5 7"/></svg>';
 const STORY_PROVIDER_LABELS = Object.freeze({
     novelai: 'NovelAI',
     openai: 'OpenAI',
@@ -28,7 +30,7 @@ export class StoryImageOverlay {
         this._navigationRequestId = 0;
         this._onKeyDown = event => {
             if (event.key === 'Escape') {
-                const menu = document.querySelector(`#${STORY_OVERLAY_ROOT_ID} .phone-story-image-menu[open]`);
+                const menu = document.querySelector(`#${STORY_OVERLAY_ROOT_ID} details[open]`);
                 if (menu) { menu.open = false; menu.querySelector('summary')?.focus(); }
                 else this.close();
             }
@@ -37,6 +39,9 @@ export class StoryImageOverlay {
             event.stopPropagation();
             if (!event.target.closest?.('.phone-story-image-menu')) {
                 event.currentTarget.querySelector?.('.phone-story-image-menu[open]')?.removeAttribute('open');
+            }
+            if (!event.target.closest?.('.phone-story-image-preset-picker')) {
+                event.currentTarget.querySelector?.('.phone-story-image-preset-picker[open]')?.removeAttribute('open');
             }
             if (event.target === event.currentTarget) this.close();
         };
@@ -86,6 +91,23 @@ export class StoryImageOverlay {
         this.render();
     }
 
+    getDuangDuangApi() {
+        if (typeof window === 'undefined') return null;
+        const api = window.DuangDuang;
+        return api && typeof api.openImage === 'function' ? api : null;
+    }
+
+    async openStoryImageInDuang(floor = {}) {
+        const imageUrl = String(floor.imageUrl || '').trim();
+        const api = this.getDuangDuangApi();
+        if (!imageUrl || !api) return false;
+        await api.openImage(imageUrl, {
+            alt: `第${floor.floor || ''}楼正文生图`,
+            source: 'yuzuki-phone'
+        });
+        return true;
+    }
+
     setActiveFloor(requestedFloor = null) {
         const floors = this.app.albumData.getStoryFloors();
         if (floors.length === 0) {
@@ -124,9 +146,12 @@ export class StoryImageOverlay {
 
     getTagDraft(floor, fallback = '') {
         const targetFloor = Number(floor);
-        return this.tagDrafts.has(targetFloor)
-            ? this.tagDrafts.get(targetFloor)
-            : String(fallback || '');
+        if (this.tagDrafts.has(targetFloor)) return this.tagDrafts.get(targetFloor);
+        const savedTags = String(fallback || '');
+        // 兼容旧楼层中尚未展开的变量，并固定本次显示的内容，避免刷新覆盖手动编辑。
+        const tags = this.app._resolveStoryFixedImageTags?.(savedTags)?.prompt ?? savedTags;
+        if (tags !== savedTags) this.setTagDraft(targetFloor, tags);
+        return tags;
     }
 
     _getImageDimensions(imageUrl = '') {
@@ -200,15 +225,19 @@ export class StoryImageOverlay {
         const tags = floor ? this.getTagDraft(floor.floor, floor.tags) : '';
         const hasTags = !!String(tags || '').trim();
         const tagBusy = floor ? this.app.isStoryTagBusy(floor.floor) : false;
+        const tagStopping = floor ? this.app.isStoryTagStopping?.(floor.floor) === true : false;
         const imageBusy = floor ? this.app.isStoryImageBusy(floor.floor) : false;
         const anyBusy = tagBusy || imageBusy;
-        const tagGenerationDisabled = anyBusy || floor?.promptExcluded === true;
-        const showTagBack = floor && hasTags && this.tagBackFloors.has(floor.floor);
+        const tagGenerationDisabled = imageBusy || (!tagBusy && floor?.promptExcluded === true);
+        const showTagBack = floor && this.tagBackFloors.has(floor.floor);
         const editingTags = !!floor && !anyBusy && this.editingTagFloors.has(floor.floor);
         const currentProvider = floor
             ? (this.app.getCurrentStoryImageProvider?.() || floor.provider || '')
             : '';
         const providerLabel = STORY_PROVIDER_LABELS[currentProvider] || currentProvider;
+        const presetState = this.app.getStoryImagePresets?.() || { presets: [], activeId: '' };
+        const activePreset = presetState.presets.find(preset => String(preset.id) === String(presetState.activeId));
+        const canOpenInDuang = !!floor?.imageUrl && !!this.getDuangDuangApi();
         const root = this.getRoot();
 
         root.setAttribute('aria-hidden', 'false');
@@ -216,7 +245,28 @@ export class StoryImageOverlay {
             <section class="phone-story-image-card" role="dialog" aria-modal="false" aria-label="正文生图">
                 <header class="phone-story-image-card-header">
                     <span class="phone-story-image-header-spacer" aria-hidden="true"></span>
-                    <strong class="phone-story-image-floor-label">${floor ? `第${floor.floor}楼` : '正文生图'}</strong>
+                    <details class="phone-story-image-preset-picker">
+                        <summary class="phone-story-image-floor-label" aria-label="选择正文生图预设" title="点击切换正文生图预设">
+                            <strong>${floor ? `第${floor.floor}楼` : '正文生图'}</strong>
+                        </summary>
+                        <div class="phone-story-image-preset-popover" role="menu" aria-label="正文生图预设">
+                            <div class="phone-story-image-preset-popover-heading">
+                                <span>正文生图预设</span>
+                                <small>当前：${this.escapeHtml(activePreset?.name || '未选择')}</small>
+                            </div>
+                            <div class="phone-story-image-preset-options">
+                                ${presetState.presets.length ? presetState.presets.map(preset => {
+                                    const isActive = String(preset.id) === String(presetState.activeId);
+                                    return `
+                                        <button type="button" class="phone-story-image-preset-option${isActive ? ' is-active' : ''}" data-preset-id="${this.escapeAttr(preset.id)}" role="menuitemradio" aria-checked="${isActive}" ${anyBusy ? 'disabled' : ''}>
+                                            <span class="phone-story-image-preset-check" aria-hidden="true"><i class="fa-solid fa-check"></i></span>
+                                            <span>${this.escapeHtml(preset.name)}</span>
+                                        </button>
+                                    `;
+                                }).join('') : '<div class="phone-story-image-preset-empty">暂无可用预设</div>'}
+                            </div>
+                        </div>
+                    </details>
                     <span class="phone-story-image-header-spacer" aria-hidden="true"></span>
                 </header>
                 <div class="phone-story-image-card-body">
@@ -230,13 +280,17 @@ export class StoryImageOverlay {
                                     ${floor.imageUrl ? `
                                         <img src="${this.escapeAttr(floor.imageUrl)}" alt="#${floor.floor} 正文生图">
                                     ` : `
-                                        <span class="phone-story-image-empty-icon" aria-hidden="true"><i class="fa-regular fa-image"></i></span>
+                                        <span class="phone-story-image-empty-icon" aria-hidden="true">${STORY_IMAGE_ICON}</span>
                                         <strong>这一楼还没有图片</strong>
                                     `}
                                 </div>
                                 <div class="phone-story-image-face phone-story-image-back">
                                     <div class="phone-story-image-back-heading">
                                         <strong>Tags</strong>
+                                        <select class="phone-story-image-preset" aria-label="正文生图预设" title="切换正文生图预设" ${anyBusy || !presetState.presets.length ? 'disabled' : ''}>
+                                            <option value="">${presetState.presets.length ? '选择画风预设' : '暂无正文预设'}</option>
+                                            ${presetState.presets.map(preset => `<option value="${this.escapeAttr(preset.id)}" ${String(preset.id) === presetState.activeId ? 'selected' : ''}>${this.escapeHtml(preset.name)}</option>`).join('')}
+                                        </select>
                                         <div class="phone-story-image-back-tools">
                                             <button type="button" class="phone-story-image-tag-edit${editingTags ? ' is-editing' : ''}" aria-label="${editingTags ? '保存 Tags' : '编辑 Tags'}" title="${editingTags ? '保存 Tags' : '编辑 Tags'}" ${anyBusy ? 'disabled' : ''}>
                                                 <i class="fa-solid ${editingTags ? 'fa-check' : 'fa-pencil'}" aria-hidden="true"></i>
@@ -244,39 +298,40 @@ export class StoryImageOverlay {
                                             ${providerLabel ? `<small class="phone-story-image-provider" title="当前正文生图供应商：${this.escapeAttr(providerLabel)}">${this.escapeHtml(providerLabel)}</small>` : ''}
                                         </div>
                                     </div>
-                                    <textarea class="phone-story-image-tags" rows="8" placeholder="生成的 Tags 会显示在这里" ${editingTags ? '' : 'readonly'} ${anyBusy ? 'disabled' : ''}>${this.escapeHtml(tags)}</textarea>
+                                    <textarea class="phone-story-image-tags" rows="8" placeholder="可手动填写 Tags，也可自动生成" ${editingTags ? '' : 'readonly'} ${anyBusy ? 'disabled' : ''}>${this.escapeHtml(tags)}</textarea>
                                 </div>
                                 ${showTagBack ? `
                                     <button type="button" class="phone-story-image-return" aria-label="返回图片正面" title="返回图片">
                                         <i class="fa-solid fa-arrow-left" aria-hidden="true"></i>
                                     </button>
-                                ` : (hasTags || floor.imageUrl ? `
+                                ` : `
                                     <details class="phone-story-image-menu">
                                         <summary class="phone-story-image-more" aria-label="图片操作" title="图片操作"><i class="fa-solid fa-ellipsis" aria-hidden="true"></i></summary>
                                         <div class="phone-story-image-menu-items">
-                                            ${hasTags ? `<button type="button" class="phone-story-image-flip"><i class="fa-solid fa-rotate" aria-hidden="true"></i><span>查看 Tags</span></button>` : ''}
+                                            <button type="button" class="phone-story-image-flip"><i class="fa-solid fa-rotate" aria-hidden="true"></i><span>${hasTags ? '查看 Tags' : '填写 Tags'}</span></button>
                                             ${floor.imageUrl ? `
+                                                ${canOpenInDuang ? '<button type="button" class="phone-story-image-duang"><i class="fa-solid fa-hand-pointer" aria-hidden="true"></i>果冻捏捏</button>' : ''}
                                                 <button type="button" class="phone-story-image-delete" ${anyBusy ? 'disabled' : ''}><i class="fa-solid fa-trash-can" aria-hidden="true"></i>删除图片</button>
                                                 <button type="button" class="phone-story-image-download"><i class="fa-solid fa-download" aria-hidden="true"></i>下载图片</button>
                                             ` : ''}
                                         </div>
                                     </details>
-                                ` : '')}
+                                `}
                             </div>
                             <button type="button" class="phone-story-image-nav is-next" aria-label="下一正文楼层" ${floorIndex >= floors.length - 1 || anyBusy ? 'disabled' : ''}>
                                 <i class="fa-solid fa-chevron-right" aria-hidden="true"></i>
                             </button>
                         </div>
                         <div class="phone-story-image-actions">
-                            <button type="button" class="phone-story-image-action is-tag" ${tagGenerationDisabled ? 'disabled' : ''} ${floor.promptExcluded ? 'title="该楼层已从提示词中排除"' : ''}>
+                            <button type="button" class="phone-story-image-action is-tag${tagBusy ? ' is-cancel' : ''}" ${tagGenerationDisabled ? 'disabled' : ''} ${tagBusy ? `aria-label="${tagStopping ? '正在停止 Tags 生成' : '停止生成 Tags'}" title="${tagStopping ? '正在停止' : '点击中断 Tags 生成'}"` : (floor.promptExcluded ? 'title="该楼层已从提示词中排除"' : '')}>
                                 <span class="phone-story-image-action-icon">
-                                    <i class="fa-solid ${tagBusy ? 'fa-spinner fa-spin' : 'fa-pencil'}" aria-hidden="true"></i>
+                                    <i class="fa-solid ${tagBusy ? 'fa-stop' : 'fa-pencil'}" aria-hidden="true"></i>
                                 </span>
-                                <span>${tagBusy ? '正在生成 Tags' : '生成 Tags'}</span>
+                                <span>${tagBusy ? (tagStopping ? '正在停止' : '停止生成 Tags') : '生成 Tags'}</span>
                             </button>
                             <button type="button" class="phone-story-image-action is-image" ${anyBusy || !hasTags ? 'disabled' : ''}>
                                 <span class="phone-story-image-action-icon">
-                                    <i class="${imageBusy ? 'fa-solid fa-spinner fa-spin' : 'fa-regular fa-image'}" aria-hidden="true"></i>
+                                    ${imageBusy ? '<i class="fa-solid fa-spinner fa-spin" aria-hidden="true"></i>' : STORY_IMAGE_ICON}
                                 </span>
                                 <span>${imageBusy ? '正在生成图片' : '生成图片'}</span>
                             </button>
@@ -397,7 +452,24 @@ export class StoryImageOverlay {
     fitEmptyStage(stage) {
         const bounds = this.getStageFitBounds(stage);
         if (!bounds) return;
-        stage.style.setProperty('--phone-story-image-empty-height', `${Math.round(bounds.maxHeight)}px`);
+        let configuredWidth = 832;
+        let configuredHeight = 1216;
+        try {
+            const config = window.VirtualPhone?.imageGenerationManager?.getConfig?.({ app: 'story' });
+            const width = Number(config?.width);
+            const height = Number(config?.height);
+            if (width > 0 && height > 0) {
+                configuredWidth = width;
+                configuredHeight = height;
+            }
+        } catch (_error) {
+            // Keep the story image defaults when provider configuration is unavailable.
+        }
+        const ratio = configuredWidth / configuredHeight;
+        const width = Math.min(bounds.maxWidth, bounds.maxHeight * ratio);
+        const height = width / ratio;
+        stage.style.setProperty('--phone-story-image-empty-width', `${Math.round(width)}px`);
+        stage.style.setProperty('--phone-story-image-empty-height', `${Math.round(height)}px`);
         stage.classList.add('has-fitted-empty');
     }
 
@@ -427,7 +499,43 @@ export class StoryImageOverlay {
     }
 
     bindEvents(root, floors, floor, floorIndex) {
+        root.querySelectorAll('.phone-story-image-preset-option').forEach(button => {
+            button.addEventListener('click', async event => {
+                event.preventDefault();
+                event.stopPropagation();
+                const presetId = event.currentTarget.dataset.presetId;
+                if (!presetId || event.currentTarget.classList.contains('is-active')) {
+                    root.querySelector('.phone-story-image-preset-picker')?.removeAttribute('open');
+                    return;
+                }
+                root.querySelectorAll('.phone-story-image-preset-option').forEach(option => { option.disabled = true; });
+                try {
+                    const switched = await this.app.switchStoryImagePreset(presetId);
+                    if (!switched) throw new Error('预设不存在或已被删除');
+                    this.render();
+                } catch (error) {
+                    root.querySelectorAll('.phone-story-image-preset-option').forEach(option => { option.disabled = false; });
+                    this.app._showStoryNotification?.('切换预设失败', error?.message || String(error), '⚠️');
+                }
+            });
+        });
+
         if (!floor) return;
+
+        root.querySelector('.phone-story-image-preset')?.addEventListener('change', async event => {
+            const select = event.currentTarget;
+            if (!select.value) return;
+            select.disabled = true;
+            try {
+                await this.app.switchStoryImagePreset(select.value);
+                this.scheduleStageFit();
+            } catch (error) {
+                select.value = this.app.getStoryImagePresets().activeId;
+                this.app._showStoryNotification?.('切换预设失败', error?.message || String(error), '⚠️');
+            } finally {
+                select.disabled = false;
+            }
+        });
 
         const navigate = offset => {
             const target = floors[floorIndex + offset];
@@ -439,6 +547,11 @@ export class StoryImageOverlay {
 
         root.querySelector('.phone-story-image-flip')?.addEventListener('click', () => {
             this.showTagBack(floor.floor);
+            if (!String(this.getTagDraft(floor.floor, floor.tags)).trim()
+                && !this.app.isStoryTagBusy(floor.floor)
+                && !this.app.isStoryImageBusy(floor.floor)) {
+                this.editingTagFloors.add(floor.floor);
+            }
             this.render();
         });
         root.querySelector('.phone-story-image-return')?.addEventListener('click', () => {
@@ -480,11 +593,15 @@ export class StoryImageOverlay {
             editButton.disabled = false;
             if (!result?.success) return;
             if (tagsInput) tagsInput.value = result.tags;
-            this.clearTagDraft(floor.floor);
+            this.setTagDraft(floor.floor, result.tags);
             this.editingTagFloors.delete(floor.floor);
             setEditingState(false);
         });
         root.querySelector('.phone-story-image-action.is-tag')?.addEventListener('click', async () => {
+            if (this.app.isStoryTagBusy(floor.floor)) {
+                this.app.cancelStoryTagGeneration(floor.floor);
+                return;
+            }
             this.editingTagFloors.delete(floor.floor);
             const tagsResult = await this.app.generateStoryTags(floor.floor, {
                 expectedMessage: floor.message
@@ -500,6 +617,26 @@ export class StoryImageOverlay {
         root.querySelector('.phone-story-image-action.is-image')?.addEventListener('click', () => {
             this.editingTagFloors.delete(floor.floor);
             this.app.generateStoryImage(floor.floor, tagsInput?.value || floor.tags);
+        });
+        root.querySelector('.phone-story-image-duang')?.addEventListener('click', async event => {
+            event.preventDefault();
+            event.stopPropagation();
+            const button = event.currentTarget;
+            button.disabled = true;
+            root.querySelector('.phone-story-image-menu')?.removeAttribute('open');
+            try {
+                const opened = await this.openStoryImageInDuang(floor);
+                if (!opened) throw new Error('Duang 果冻插件未加载或版本不支持外部调用');
+            } catch (error) {
+                console.error('[StoryImageOverlay] 打开 Duang 果冻失败:', error);
+                this.app._showStoryNotification?.(
+                    '正文生图',
+                    `果冻捏捏打开失败：${String(error?.message || error || '未知错误')}`,
+                    '⚠️'
+                );
+            } finally {
+                if (button.isConnected) button.disabled = false;
+            }
         });
         root.querySelector('.phone-story-image-delete')?.addEventListener('click', async event => {
             event.preventDefault();
@@ -569,14 +706,13 @@ export class StoryImageOverlay {
             if (!response.ok) throw new Error(`读取图片失败（HTTP ${response.status}）`);
             const blob = await response.blob();
             const fileExport = await import('/scripts/file-export.js');
-            if (typeof fileExport.downloadBlobWithRuntime !== 'function') {
+            if (typeof fileExport.deliverBlob !== 'function') {
                 throw new Error('TT 原生下载模块不可用');
             }
-            const result = await fileExport.downloadBlobWithRuntime(blob, fileName, {
-                fallbackName: 'story-image.png'
-            });
-            const destination = String(result?.savedPath || result?.displayName || fileName).trim();
-            if (notify) this.app._showStoryNotification?.('相册', `文件已保存：${destination}`, '✅');
+            const result = await fileExport.deliverBlob(blob, fileName);
+            if (notify && result?.delivered === true) {
+                this.app._showStoryNotification?.('相册', `已导出：${fileName}`, '✅');
+            }
             return result;
         }
 
@@ -604,7 +740,7 @@ export class StoryImageOverlay {
 
     isTauriRuntime() {
         return typeof window !== 'undefined'
-            && typeof window.__TAURI__?.core?.invoke === 'function';
+            && typeof window.__TAURITAVERN__?.invoke?.safeInvoke === 'function';
     }
 
     getStoryImageDownloadName(floor = {}) {

@@ -11,6 +11,8 @@
  * ======================================================== */
 // 手机外壳
 import { PHONE_CONFIG } from '../config/apps.js';
+import { prepareWechatBackground } from './background-ready.js?v=20261110-wechat-background';
+import { patchWechatMainShell } from './wechat-main-shell.js?v=20261114';
 
 export class PhoneShell {
     constructor() {
@@ -242,17 +244,19 @@ export class PhoneShell {
 
             // 垂直滑动时的可滚动区域白名单
             const scrollableAreas =[
-                '.home-dashboard', '.home-app-cluster-scroll',
+                '.wechat-forward-list', '.wechat-forward-preview', '.wechat-forward-record-body', '.wechat-file-text-input',
+                '.phone-story-image-preset',
+                '.home-dashboard', '.home-app-cluster-scroll', '.yzp-home-app-grid',
                 '.chat-messages', '#voice-chat-messages', '#video-chat-messages',
                 '.quick-reply-panel', '.quick-time-column', '.emoji-panel', '.emoji-scroll',
-                '.wechat-content', '.wechat-profile-edit-content', '.wechat-wallet-ledger-scroll', '.app-body', '.settings-app', '.app-name-custom-list', '.moments-list',
+                '.wechat-content', '.wechat-profile-edit-content', '.wechat-wallet-ledger-scroll', '.wechat-wallet-transfer-scroll', '.app-body', '.settings-app', '.app-name-custom-list', '.moments-list',
                 '.yzp-frame-color-picker-overlay', '.yzp-frame-color-picker-dialog', '.yzp-frame-color-picker-body',
-                '.wechat-moment-visibility-list',
+                '.wechat-moment-visibility-list', '.wechat-offline-friends-list',
                 '#tab-memory', '.settings-app #tab-memory',
                 '#tab-lobby', '.settings-app #tab-lobby', '.phone-lobby-groups-list', '.phone-lobby-characters-list',
                 '.contact-list', '.chat-list', '.diary-toc-list', '.diary-page-body', '.diary-photo-back',
                 '.wangxiang-progress-popup', '.wangxiang-info-dialog-body', '.wangxiang-form-dialog-body',
-                '.diary-settings-body', '.diary-edit-body',
+                '.diary-settings-body', '.diary-edit-body', '.diary-import-body', '.diary-edit-textarea',
                 '.music-settings-body',
                 '.honey-gift-picker','.honey-live-gifts-list',
                 '.honey-scene-desc', '#honey-ui-scene',
@@ -285,6 +289,7 @@ export class PhoneShell {
                 '.phone-image-viewer-overlay', '.phone-image-viewer-stage',
                 '.phone-image-viewer-workflow-picker', '.phone-image-viewer-workflow-dialog', '.phone-image-viewer-workflow-list',
                 '#st-phone-update-modal', '.st-phone-update-dialog', '.st-phone-update-content', '.st-phone-update-list',
+                '#st-phone-wechat-friend-request-modal', '#st-phone-wechat-friend-request-modal .st-phone-wechat-friend-request-panel',
                 '#phone-time-format-info-modal', '.phone-time-format-info-dialog', '.phone-time-format-info-body',
                 '#phone-image-preset-share-modal', '#phone-image-preset-share-modal > div', '#phone-image-preset-share-text',
                 '#phone-image-preset-export-chooser', '.phone-image-preset-export-dialog', '.phone-image-preset-export-list',
@@ -324,7 +329,7 @@ export class PhoneShell {
                 '.yzp-calendar-main', '.yzp-calendar-settings-body', '.yzp-calendar-prompt-editor',
                 '.yzp-calendar-memo-list', '.yzp-calendar-add-sheet', '.yzp-calendar-month-sheet', '.yzp-calendar-detail-sheet', '.yzp-calendar-detail-body', '.yzp-calendar-memo-input', '.yzp-calendar-type-menu',
                 '#phone-inline-reply-menu-pop', '.inline-reply-tabbar', '.inline-reply-page', '.mofo-page-scroll-body',
-                '#mofo-list-wrap', '#mofo-preview-wrap'
+                '#mofo-list-wrap', '#mofo-preview-wrap', '.letter-mofo-column', '.letter-mofo-final'
             ];
 
             const isInScrollableArea = scrollableAreas.some(selector => target.closest(selector));
@@ -411,6 +416,7 @@ export class PhoneShell {
 
                 // 🔥 添加滑动视觉反馈
                 if (slideTarget) {
+                    if (this.swipeAction === 'back') this._showSwipePreviousLayer(slideTarget);
                     const progress = Math.min(deltaX / this.swipeThreshold, 1);
                     slideTarget.style.transform = `translate3d(${deltaX * 0.85}px, 0, 0)`;
                     // 只有关闭手机时才改变透明度
@@ -578,6 +584,7 @@ export class PhoneShell {
                     : phoneBody;
 
                 if (pointerSlideTarget) {
+                    if (this.swipeAction === 'back') this._showSwipePreviousLayer(pointerSlideTarget);
                     const progress = Math.min(deltaX / this.swipeThreshold, 1);
                     pointerSlideTarget.style.transform = `translate3d(${deltaX * 0.85}px, 0, 0)`;
                     if (this.swipeAction === 'close') {
@@ -643,8 +650,22 @@ export class PhoneShell {
         window.addEventListener('blur', () => cancelPointerSwipe());
     }
 
+    _showSwipePreviousLayer(target) {
+        const previous = this.screen?.querySelector('.phone-view-prev');
+        if (!previous) return;
+        previous.style.visibility = 'visible';
+        target._phoneSwipePreviousLayer = previous;
+    }
+
     _resetSwipeLayer(target, { animate = false, resetOpacity = true } = {}) {
         if (!target || !target.isConnected) return;
+        const previous = target._phoneSwipePreviousLayer;
+        target._phoneSwipePreviousLayer = null;
+        const hidePrevious = () => {
+            if (previous?.classList.contains('phone-view-prev') && previous !== this._backgroundPendingPreviousView) {
+                previous.style.visibility = 'hidden';
+            }
+        };
         if (animate) {
             target.style.transition = 'transform 0.2s ease-out';
             target.style.transform = 'translate3d(0, 0, 0)';
@@ -654,12 +675,14 @@ export class PhoneShell {
                 target.style.transition = '';
                 target.style.transform = '';
                 if (resetOpacity) target.style.opacity = '';
+                hidePrevious();
             }, 220);
             return;
         }
         target.style.transition = '';
         target.style.transform = '';
         if (resetOpacity) target.style.opacity = '';
+        hidePrevious();
     }
 
     _dispatchSwipeBackWithFallback(target) {
@@ -788,6 +811,10 @@ export class PhoneShell {
                 return timeManager.getRealTime()?.time;
             }
             const storyTime = timeManager.getCurrentStoryTime();
+            if (storyTime?.isReal) {
+                this._lastStatusBarStoryTime = null;
+                return storyTime.time;
+            }
             if (storyTime?.time && !storyTime.isReal) {
                 this._lastStatusBarStoryTime = storyTime;
                 return storyTime.time;
@@ -825,6 +852,8 @@ export class PhoneShell {
         if (timeEl) {
             timeEl.textContent = this.getCurrentTime();
         }
+        const home = window.VirtualPhone?.home;
+        if (home?.phoneShell === this) home.updateTimeDisplay?.();
     }
 
     // 🔥 辅助方法：通过历史栈精准判断是否在主屏幕
@@ -1182,6 +1211,11 @@ export class PhoneShell {
 
     setContent(html, viewId = null) {
         if (!this.screen) return;
+        const revealVersion = this._backgroundRevealVersion = (this._backgroundRevealVersion || 0) + 1;
+        const visibleView = this.screen.querySelector('.phone-view-current');
+        const previousView = this._backgroundPendingTarget === visibleView
+            ? this._backgroundPendingPreviousView || visibleView
+            : visibleView;
         this.syncHomeLayoutChromeClass();
 
         // 1. 自动推断 viewId
@@ -1226,11 +1260,25 @@ export class PhoneShell {
 
         // 只有内容真正改变时才替换 HTML，彻底消灭 Base64 图片的重绘闪烁！
         if (normalize(prevRawHtml) !== normalize(html)) {
-            targetView.innerHTML = html;
+            let patched = false;
+            const mainShell = viewId === 'wechat-main' && previousView === targetView
+                ? targetView.querySelector('.wechat-app.wechat-main-shell') : null;
+            if (mainShell && /data-wechat-main-view=/.test(html)) {
+                const template = document.createElement('template');
+                template.innerHTML = html;
+                const nextShell = template.content.querySelector('.wechat-app.wechat-main-shell');
+                if (nextShell) patched = patchWechatMainShell(mainShell, nextShell);
+            }
+            if (!patched) targetView.innerHTML = html;
             // 存下原始生成的 HTML 字符串，作为指纹
             targetView.setAttribute('data-raw-html', html);
         }
         this._scopePhoneFormControls(targetView);
+        const backgroundReady = previousView && previousView !== targetView
+            ? prepareWechatBackground(targetView)
+            : null;
+        this._backgroundPendingTarget = backgroundReady ? targetView : null;
+        this._backgroundPendingPreviousView = backgroundReady ? previousView : null;
 
         // 6. 图层 Z-Index 管理（完美的 iOS/微信 原生堆叠效果）
         const allViews = stack.querySelectorAll('[data-view-id]');
@@ -1242,15 +1290,20 @@ export class PhoneShell {
                 // 当前置顶页面
                 v.className = 'phone-view-layer phone-view-current';
                 v.style.display = 'block';
+                v.style.visibility = 'visible';
                 v.style.zIndex = '10';
                 v.style.boxShadow = '-5px 0 20px rgba(0,0,0,0.15)';
                 v.style.transform = 'translate3d(0,0,0)';
                 v.style.transition = 'none';
                 v.style.opacity = '1';
+                v.style.pointerEvents = '';
             } else if (historyIndex === this.viewHistory.length - 2) {
                 // 上一页（垫在下面，滑动返回时可见）
                 v.className = 'phone-view-layer phone-view-prev';
                 v.style.display = 'block';
+                // Transparent pages must not composite the previous page's text or blur layers.
+                // Reveal this layer only while loading the next background or swiping back.
+                v.style.visibility = 'hidden';
                 v.style.zIndex = '5';
                 v.style.boxShadow = 'none';
                 v.style.transform = 'translate3d(0,0,0)';
@@ -1263,10 +1316,34 @@ export class PhoneShell {
             }
         });
 
+        if (backgroundReady) {
+            // Initialize the new page normally, but keep the old page painted
+            // beneath it until the background has loaded and decoded.
+            targetView.style.opacity = '0';
+            targetView.style.pointerEvents = 'none';
+            previousView.style.display = 'block';
+            previousView.style.visibility = 'visible';
+            previousView.style.opacity = '1';
+            previousView.style.zIndex = '5';
+            previousView.style.pointerEvents = 'none';
+            void backgroundReady.then(() => {
+                if (this._backgroundRevealVersion !== revealVersion) return;
+                targetView.style.opacity = '1';
+                targetView.style.pointerEvents = '';
+                this._backgroundPendingTarget = null;
+                this._backgroundPendingPreviousView = null;
+                previousView.style.visibility = 'hidden';
+                if (!this.viewHistory.some(item => item.id === previousView.getAttribute('data-view-id'))) {
+                    previousView.remove();
+                }
+            });
+        }
+
         // 7. 垃圾回收：清理被滑走并弹出的孤儿页面
         allViews.forEach(v => {
             const id = v.getAttribute('data-view-id');
             if (!this.viewHistory.find(item => item.id === id)) {
+                if (backgroundReady && v === previousView) return;
                 v.remove(); // 连同背景图缓存一起彻底销毁
             }
         });
@@ -1285,6 +1362,10 @@ export class PhoneShell {
         const targetView = allViews.find(view => view.getAttribute('data-view-id') === safeViewId);
         if (!targetView) return false;
 
+        this._backgroundRevealVersion = (this._backgroundRevealVersion || 0) + 1;
+        this._backgroundPendingTarget = null;
+        this._backgroundPendingPreviousView = null;
+
         this.syncHomeLayoutChromeClass();
         this._syncChromeThemeForView(
             safeViewId,
@@ -1295,11 +1376,13 @@ export class PhoneShell {
 
         targetView.className = 'phone-view-layer phone-view-current';
         targetView.style.display = 'block';
+        targetView.style.visibility = 'visible';
         targetView.style.zIndex = '10';
         targetView.style.boxShadow = '-5px 0 20px rgba(0,0,0,0.15)';
         targetView.style.transform = 'translate3d(0,0,0)';
         targetView.style.transition = 'none';
         targetView.style.opacity = '1';
+        targetView.style.pointerEvents = '';
 
         allViews.forEach(view => {
             if (view !== targetView) view.remove();
@@ -1312,8 +1395,7 @@ export class PhoneShell {
 
     syncHomeLayoutChromeClass() {
         if (!this.container) return;
-        const layout = String(window.VirtualPhone?.storage?.get?.('phone-home-layout') || 'icons');
-        this.container.classList.toggle('phone-card-home-layout', layout === 'cards');
+        this.container.classList.remove('phone-card-home-layout');
     }
 
     // 🔥 绑定 Home 指示器点击事件

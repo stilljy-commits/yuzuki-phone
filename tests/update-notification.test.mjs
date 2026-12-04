@@ -6,28 +6,24 @@ const updateLog = JSON.parse(fs.readFileSync(new URL('../update-log.json', impor
 const manifest = JSON.parse(fs.readFileSync(new URL('../manifest.json', import.meta.url), 'utf8'));
 const indexSource = fs.readFileSync(new URL('../index.js', import.meta.url), 'utf8');
 
-test('integrated release preserves the complete upstream 1.6.4 update notices', () => {
-    const current = updateLog.versions[manifest.version];
-    const upstream = updateLog.versions['1.6.4'];
-
-    assert.equal(manifest.version, '1.6.4-p1');
-    assert.match(indexSource, /const ST_PHONE_VERSION = '1\.6\.4-p1';/);
-    assert.ok(updateLog.versions['1.6.3-p5']);
+test('version 1.7.1 retains all 1.7.0 notices and appends the two requested fixes', () => {
+    const current = updateLog.versions['1.7.1'];
+    assert.equal(manifest.version, '1.7.1-p1');
     assert.equal(manifest.auto_update, false);
-    assert.equal(current.date, '2026-10-22');
-    assert.equal(upstream.date, '2026-10-21');
-    assert.ok(current.items.some(item => item.includes('本地试听库')));
-    assert.deepEqual(upstream.items, [
-        '【正文生图·新增】支持注入微信联系人及用户的专属 Tags：用户可设置真实姓名，提示词中的对应姓名变量会在生图前自动替换为固定形象 Tags，适用于 NovelAI、ComfyUI、GPT 等生图模型。',
-        '【正文生图·优化】优化 NAI V4.5/V5 多角色提示词与坐标解析，V4.5 自动吸附最近网格点、V5 原样发送；新增多套提示词预设、手动生成 Tags 后自动生图开关及预览下载。当前内置 NovelAI V4.5/V5 预设，其他模型可按需新增自定义预设。',
-        '【正文生图·修复】修复设置页折叠面板偶发无法展开；世界书列表改为展开后按需读取并复用缓存，减少重复请求与控制台日志。',
-        '【微信·优化】智能加载联系人新增独立 system 破限词与填写规则，联系人支持昵称、备注、真实姓名/别名和性别；备注优先显示，并兼容新旧 AI 输出格式。',
-        '【微信·优化】聊天记录超过 50 条时默认折叠更早消息，可按每批 50 条展开；快捷回复联系人优先按会话列表排序，其余好友按通讯录顺序排列。',
-        '【世界书·新增】APP 内世界书支持按条目名称或正文内容搜索，并可全选当前筛选结果。',
-        '【NAI Vibe·新增】支持导入 Vibe 分组 JSON 与官方 .naiv4vibebundle.json，导入后的编码可直接用于对应模型生图。',
-        '【相册·优化】优化大量媒体的加载性能：优先使用媒体索引，图片按需懒加载并分批显示，避免进入相册时一次读取全部媒体和微信聊天记录。',
-        '【相册·新增】选择模式支持批量下载图片和视频，可全选或部分选择后保存到本地。'
+    assert.ok(indexSource.includes("const ST_PHONE_VERSION = '1.7.1-p1';"));
+    assert.ok(updateLog.versions['1.6.4-p1']);
+    assert.equal(updateLog.versions[manifest.version].date, '2026-12-04');
+    assert.equal(current.date, '2026-11-19');
+    assert.deepEqual(current.items, [
+        '【优化】音乐卡片支持独立设置字体颜色，默认黑色，字体继续跟随酒馆。',
+        '【优化】表情管理面板扩大，表情下方显示名字，点击名字即可修改。',
+        '【新增】char 可根据用户提供的图片，自行决定是否更换头像。',
+        '【新增】支持线上或线下好友邀请用户加入群聊。',
+        '【修复】上传 App 图标后保留设置页的滚动位置和展开状态，不再意外返回手机桌面。',
+        '【修复】微信群聊天的头像发送逻辑。',
+        '【修复】抢话版正文的通话逻辑。'
     ]);
+    assert.deepEqual(updateLog.versions['1.7.0'], { date: '2026-11-18', items: current.items.slice(0, -2) });
     assert.equal(current.updates, undefined);
 });
 
@@ -45,7 +41,7 @@ test('fallback announcement matches the current update log', () => {
     assert.ok(start >= 0 && end > start, 'fallback update block should exist');
 
     const block = indexSource.slice(start, end);
-    assert.match(block, /date: '2026-10-22'/);
+    assert.ok(block.includes(`date: '${updateLog.versions[manifest.version].date}'`));
     for (const item of updateLog.versions[manifest.version].items) {
         assert.ok(block.includes(item), 'fallback should include each current announcement item');
     }

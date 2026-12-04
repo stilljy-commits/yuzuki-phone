@@ -10,11 +10,15 @@
  * Copyright (c) yuzuki. All rights reserved.
  * ======================================================== */
 // 微信数据管理
+import { captureWechatPaymentState } from './payment-action.js';
+import { excludeWechatGroupSelfMembers } from './group-invitation.js';
 import { GlobalSocialStore } from '../../config/global-social-store.js';
 import { parseImagePromptDescriptionPair, readBalancedImagePromptGroup } from '../../config/image-prompt-format.js';
-import { parseWechatVoiceContent } from './voice-text.js?v=20261019-voice-preview';
+import { parseWechatVoiceContent } from './voice-text.js?v=20261204-integration171';
 import { sampleContactText, buildContactHistory, getContactGenerationScope } from './contact-generation-context.js?v=20261020-local-library';
-import { readImportantCharacterDatabase, formatCharacterDatabaseContext, databaseCharacterProfile } from './character-database.js?v=20261020-local-library';
+import { readImportantCharacterDatabase, formatCharacterDatabaseContext, databaseCharacterProfile } from './character-database.js?v=20261204-integration171';
+import { parseWechatFile } from './file-message.js';
+import { getTavernUserAvatarCandidates, isTavernPersonaAvatar, normalizeWechatUserAvatar } from './user-avatar.js';
 import {
     createWalletCreditBillingState,
     getWalletCreditBillingStatus,
@@ -471,6 +475,9 @@ export class WechatData {
 
                     // 🔥 先构建 chats 数组（迁移需要用到）
                     const chats = this._normalizeChatList(data.chats || []);
+                    chats.forEach(chat => {
+                        if (chat.type === 'group') chat.members = excludeWechatGroupSelfMembers(chat.members, normalizedUserInfo);
+                    });
                     this._applyGlobalChatBackgroundSync(chats, normalizedUserInfo);
                     const contacts = (Array.isArray(data.contacts) ? data.contacts : [])
                         .filter(contact => contact && typeof contact === 'object')
@@ -1372,6 +1379,11 @@ export class WechatData {
             normalized.name = this._getRuntimeUserName();
         }
         normalized.realName = String(normalized.realName || '').trim();
+        normalized.offlinePromptHiddenContactIds = [...new Set(
+            (Array.isArray(normalized.offlinePromptHiddenContactIds) ? normalized.offlinePromptHiddenContactIds : [])
+                .map(id => String(id || '').trim())
+                .filter(Boolean)
+        )];
 
         normalized.ttsProvider = String(normalized.ttsProvider || '').trim();
         normalized.ttsVoice = String(normalized.ttsVoice || '').trim();
@@ -1398,6 +1410,7 @@ export class WechatData {
             avatar: '',
             signature: '',
             naiPromptTags: '',
+            offlinePromptHiddenContactIds: [],
             ttsProvider: '',
             ttsVoices: {},
             ttsVoice: '',
@@ -1460,6 +1473,7 @@ export class WechatData {
                 name: safeName,
                 description: safeDescription,
                 image: safeImage,
+                group: emoji?.group === 'avatar' ? 'avatar' : 'default',
                 createdAt: safeCreatedAt
             };
         }).filter(Boolean);
@@ -1604,7 +1618,28 @@ export class WechatData {
         return Array.from(paths);
     }
 
+    _restoreDeletedPaymentActions(messages = []) {
+        for (const event of [...messages].reverse()) {
+            if (!event.paymentStateBefore || !event.paymentStateAfter || !event.paymentTargetId) continue;
+            const same = (left, right) => JSON.stringify(left) === JSON.stringify(right);
+            for (const [chatId, remaining] of Object.entries(this.data.messages || {})) {
+                for (const next of remaining) {
+                    if (next.paymentTargetId === event.paymentTargetId && same(next.paymentStateBefore, event.paymentStateAfter)) {
+                        next.paymentStateBefore = { ...event.paymentStateBefore };
+                        this._messagesDirty[chatId] = true;
+                    }
+                    if (String(next.id) === event.paymentTargetId && same(captureWechatPaymentState(next), event.paymentStateAfter)) {
+                        Object.assign(next, JSON.parse(JSON.stringify(event.paymentStateBefore)));
+                        this._messagesDirty[chatId] = true;
+                    }
+                }
+            }
+        }
+    }
+
     _cleanupManagedImagesForDeletedMessages(messages = []) {
+        this._restoreDeletedAvatarChanges(messages);
+        this._restoreDeletedPaymentActions(messages);
         const paths = this._collectManagedImagePathsFromMessages(messages);
         if (paths.length === 0) return;
 
@@ -1823,21 +1858,35 @@ export class WechatData {
     }
 
     _getSillyTavernPersonaAvatar() {
+        return this._getSillyTavernPersonaAvatarCandidates()[0] || '';
+    }
+
+    _getSillyTavernPersonaAvatarCandidates() {
         try {
-            // 根据酒馆的 DOM 结构，精准抓取当前选中的 Persona 头像
-            const selectedAvatarEl = document.querySelector('#user_avatar_block .avatar-container.selected img');
-            if (selectedAvatarEl && selectedAvatarEl.src) {
-                return selectedAvatarEl.src;
-            }
-            // 兜底抓取：部分酒馆主题的顶部快捷栏头像
-            const topBarAvatar = document.querySelector('#rm_button_panel_persona img');
-            if (topBarAvatar && topBarAvatar.src) {
-                return topBarAvatar.src;
-            }
+            return getTavernUserAvatarCandidates();
         } catch (e) {
             console.warn('[微信数据] 获取默认Persona头像失败:', e);
         }
-        return '';
+        return [];
+    }
+
+    getUserAvatarCandidates() {
+        const info = this.data.userInfo || {};
+        const storedAvatar = normalizeWechatUserAvatar(info.avatar);
+        // 无来源标记的旧 Persona 路径随酒馆更新；未知来源的上传图继续保留。
+        const customAvatar = info.avatarSource !== 'persona'
+            && (info.avatarSource === 'custom' || !isTavernPersonaAvatar(storedAvatar))
+            ? storedAvatar : '';
+        const candidates = [customAvatar, ...this._getSillyTavernPersonaAvatarCandidates()];
+        return [...new Set(candidates.filter(Boolean))]
+            .filter(avatar => !this._failedUserAvatarPaths?.has(avatar));
+    }
+
+    markUserAvatarFailed(avatar) {
+        const normalized = normalizeWechatUserAvatar(avatar);
+        if (!normalized) return;
+        this._failedUserAvatarPaths ??= new Set();
+        this._failedUserAvatarPaths.add(normalized);
     }
 
     getUserInfo() {
@@ -1851,20 +1900,14 @@ export class WechatData {
         const withGlobalBg = globalChatListBackground === (withGlobalChatBackground.chatListBackground || '')
             ? withGlobalChatBackground
             : { ...withGlobalChatBackground, chatListBackground: globalChatListBackground };
-        // 如果用户没有手动上传过自定义头像，则动态抓取酒馆默认的 Persona 头像
-        if (!withGlobalBg.avatar || withGlobalBg.avatar.trim() === '') {
-            const stAvatar = this._getSillyTavernPersonaAvatar();
-            if (stAvatar) {
-                // 返回一个包含了默认头像的拷贝，绝不污染原始数据库
-                return { ...withGlobalBg, avatar: stAvatar };
-            }
-        }
-        return withGlobalBg;
+        // 解析结果只用于显示，不将酒馆头像或网络失败状态写回用户存档。
+        const avatar = this.getUserAvatarCandidates()[0] || '';
+        return avatar === withGlobalBg.avatar ? withGlobalBg : { ...withGlobalBg, avatar };
     }
 
     _normalizeWalletTransactions(records = []) {
         if (!Array.isArray(records)) return [];
-        const allowedTypes = new Set(['transfer', 'redpacket', 'honey', 'shopping', 'repayment', 'other']);
+        const allowedTypes = new Set(['transfer', 'redpacket', 'honey', 'shopping', 'repayment', 'bank_transfer', 'other']);
         const seenIds = new Set();
         return records.map((record, index) => {
             if (!record || typeof record !== 'object') return null;
@@ -1898,12 +1941,23 @@ export class WechatData {
                 timelineLinked: record.timelineLinked === true,
                 tavernMessageIndex: Number.isFinite(tavernMessageIndex) ? tavernMessageIndex : undefined,
                 affectsBalance: record.affectsBalance !== false,
-                balanceScope: record.balanceScope === 'savings' ? 'savings' : 'wallet',
+                balanceScope: ['savings', 'wallet_transfer'].includes(record.balanceScope)
+                    ? record.balanceScope
+                    : 'wallet',
                 paymentSourceId: String(record.paymentSourceId || '').trim(),
                 savingsAccountIndex: Number.isInteger(Number(record.savingsAccountIndex))
                     ? Number(record.savingsAccountIndex)
                     : undefined,
                 savingsAccountTailNumber: String(record.savingsAccountTailNumber || '').trim(),
+                savingsBalanceBefore: Number.isFinite(Number(record.savingsBalanceBefore))
+                    ? Number(record.savingsBalanceBefore)
+                    : null,
+                savingsBalanceAfter: Number.isFinite(Number(record.savingsBalanceAfter))
+                    ? Number(record.savingsBalanceAfter)
+                    : null,
+                debtIndex: Number.isInteger(record.debtIndex) ? record.debtIndex : undefined,
+                debtStateBefore: record.debtStateBefore && typeof record.debtStateBefore === 'object' ? { ...record.debtStateBefore } : null,
+                debtStateAfter: record.debtStateAfter && typeof record.debtStateAfter === 'object' ? { ...record.debtStateAfter } : null,
                 creditCardIndex: Number.isInteger(Number(record.creditCardIndex))
                     ? Number(record.creditCardIndex)
                     : undefined,
@@ -2036,6 +2090,49 @@ export class WechatData {
             }
         } catch (e) {}
         return undefined;
+    }
+
+    async repayDebt({ debtIndex, sourceId = '', chatId = null, storyTime = null,
+        expectedName, expectedDetail, expectedAmount } = {}) {
+        const entry = this._getMutableWalletAssetProfile(chatId);
+        const index = Number(debtIndex);
+        const debt = Number.isInteger(index) && index >= 0 ? entry?.profile?.debts?.[index] : null;
+        if (!debt) return { success: false, reason: 'debt_not_found' };
+        const amount = Math.max(0, Math.round(Number(debt.amount || 0) * 100) / 100);
+        if (!Number.isFinite(amount) || amount <= 0) return { success: false, reason: 'not_due' };
+        if ((expectedName !== undefined && debt.name !== expectedName)
+            || (expectedDetail !== undefined && String(debt.detail || '') !== String(expectedDetail || ''))
+            || (expectedAmount !== undefined && amount !== Math.round(Number(expectedAmount) * 100) / 100)) {
+            return { success: false, reason: 'not_due' };
+        }
+        const source = this.getWalletRepaymentSources(chatId).find(item => item.id === sourceId);
+        if (!source) return { success: false, reason: 'source_not_found' };
+        const balanceBefore = Math.round(Number(source.balance) * 100) / 100;
+        if (balanceBefore < amount) return { success: false, reason: 'insufficient_balance', amount, balanceBefore };
+        const balanceAfter = Math.round((balanceBefore - amount) * 100) / 100;
+        if (source.type === 'wallet') {
+            this.data.walletByChat[entry.key] = balanceAfter;
+            this._syncWalletAssetBalance(entry.key, balanceAfter);
+        } else {
+            const account = entry.profile.savingsAccounts?.[source.accountIndex];
+            if (!account || String(account.tailNumber || '') !== source.tailNumber) return { success: false, reason: 'source_not_found' };
+            account.balance = balanceAfter;
+        }
+        const debtStateBefore = { ...debt };
+        debt.amount = 0;
+        const when = storyTime || this._getStoryTimeFallback();
+        const transaction = this._appendWalletTransaction(-amount, {
+            type: 'repayment', title: '借贷还款', detail: `${debt.name} · ${source.label}${source.tailNumber ? ` 尾号${source.tailNumber}` : ''}`,
+            source: 'wallet_manual_debt_repayment', sourceApp: 'wechat',
+            referenceId: `wallet_debt_repayment:${Date.now()}:${Math.random().toString(36).slice(2)}`,
+            date: when.date, time: when.time, timestamp: when.timestamp,
+            timelineLinked: true, tavernMessageIndex: this._getCurrentTavernMessageIndex(),
+            balanceScope: source.type, paymentSourceId: source.id,
+            savingsAccountIndex: source.accountIndex, savingsAccountTailNumber: source.tailNumber,
+            debtIndex: index, debtStateBefore, debtStateAfter: { ...debt }
+        }, { affectsBalance: true, balanceBefore, balanceAfter, walletKey: entry.key });
+        await this.saveData();
+        return { success: true, amount, balanceBefore, balanceAfter, source, transaction };
     }
 
     async repayCreditCard({
@@ -2280,7 +2377,7 @@ export class WechatData {
             id: String(meta.id || '').trim() || `wallet_tx_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
             delta: safeDelta,
             amount: Math.abs(safeDelta),
-            type: ['transfer', 'redpacket', 'honey', 'shopping', 'repayment', 'other'].includes(String(meta.type || '')) ? String(meta.type) : 'other',
+            type: ['transfer', 'redpacket', 'honey', 'shopping', 'repayment', 'bank_transfer', 'other'].includes(String(meta.type || '')) ? String(meta.type) : 'other',
             title: String(meta.title || (safeDelta > 0 ? '零钱收入' : '零钱支出')).trim(),
             detail: String(meta.detail || '').trim(),
             source: String(meta.source || meta.sourceApp || 'wechat').trim() || 'wechat',
@@ -2302,12 +2399,23 @@ export class WechatData {
             timelineLinked: meta.timelineLinked === true,
             tavernMessageIndex: Number.isFinite(tavernMessageIndex) ? tavernMessageIndex : undefined,
             batchId: String(meta.batchId || '').trim(),
-            balanceScope: meta.balanceScope === 'savings' ? 'savings' : 'wallet',
+            balanceScope: ['savings', 'wallet_transfer'].includes(meta.balanceScope)
+                ? meta.balanceScope
+                : 'wallet',
             paymentSourceId: String(meta.paymentSourceId || '').trim(),
             savingsAccountIndex: Number.isInteger(Number(meta.savingsAccountIndex))
                 ? Number(meta.savingsAccountIndex)
                 : undefined,
             savingsAccountTailNumber: String(meta.savingsAccountTailNumber || '').trim(),
+            savingsBalanceBefore: Number.isFinite(Number(meta.savingsBalanceBefore))
+                ? Number(meta.savingsBalanceBefore)
+                : null,
+            savingsBalanceAfter: Number.isFinite(Number(meta.savingsBalanceAfter))
+                ? Number(meta.savingsBalanceAfter)
+                : null,
+            debtIndex: Number.isInteger(meta.debtIndex) ? meta.debtIndex : undefined,
+            debtStateBefore: meta.debtStateBefore && typeof meta.debtStateBefore === 'object' ? { ...meta.debtStateBefore } : null,
+            debtStateAfter: meta.debtStateAfter && typeof meta.debtStateAfter === 'object' ? { ...meta.debtStateAfter } : null,
             creditCardIndex: Number.isInteger(Number(meta.creditCardIndex))
                 ? Number(meta.creditCardIndex)
                 : undefined,
@@ -2362,7 +2470,24 @@ export class WechatData {
             if (record?.affectsBalance !== true) return;
             const key = String(record.walletKey || this.walletDefaultKey);
             const profile = this.data.walletAssetsByChat?.[key];
-            if (record.balanceScope === 'savings') {
+            if (record.balanceScope === 'wallet_transfer') {
+                const accounts = Array.isArray(profile?.savingsAccounts) ? profile.savingsAccounts : [];
+                let account = accounts[Number(record.savingsAccountIndex)];
+                if (!account || (record.savingsAccountTailNumber
+                    && String(account.tailNumber || '') !== String(record.savingsAccountTailNumber))) {
+                    account = accounts.find(item => String(item?.tailNumber || '') === String(record.savingsAccountTailNumber || ''));
+                }
+                const savingsBalanceBefore = Number(record.savingsBalanceBefore);
+                if (account && Number.isFinite(savingsBalanceBefore)) {
+                    account.balance = Math.max(0, Math.round(savingsBalanceBefore * 100) / 100);
+                }
+
+                const walletBalanceBefore = Number(record.balanceBefore);
+                if (Number.isFinite(walletBalanceBefore)) {
+                    this.data.walletByChat[key] = Math.max(0, Math.round(walletBalanceBefore * 100) / 100);
+                    this._syncWalletAssetBalance(key, this.data.walletByChat[key]);
+                }
+            } else if (record.balanceScope === 'savings') {
                 const accounts = Array.isArray(profile?.savingsAccounts) ? profile.savingsAccounts : [];
                 let account = accounts[Number(record.savingsAccountIndex)];
                 if (!account || (record.savingsAccountTailNumber
@@ -2382,6 +2507,15 @@ export class WechatData {
                 if (Number.isFinite(Number(this.data.walletByChat?.[key]))) {
                     this._syncWalletAssetBalance(key, this.data.walletByChat[key]);
                 }
+            }
+
+            if (record.type === 'repayment' && record.debtStateBefore && profile) {
+                const previous = record.debtStateBefore;
+                const debts = profile.debts || [];
+                const matches = item => item && item.name === previous.name && String(item.detail || '') === String(previous.detail || '');
+                const candidates = debts.filter(matches);
+                const debt = matches(debts[record.debtIndex]) ? debts[record.debtIndex] : candidates.length === 1 ? candidates[0] : null;
+                if (debt) debt.amount = previous.amount;
             }
 
             if (record.type === 'repayment' && record.billingStateBefore && profile) {
@@ -2412,6 +2546,36 @@ export class WechatData {
             balance = this.data.walletByChat[this.walletDefaultKey];
         }
         return balance === undefined ? null : balance;
+    }
+
+    addStoryOutgoingPayment(chatId, message) {
+        if (message.from !== 'me' || !message.fromMainChatTag || !['redpacket', 'transfer'].includes(message.type)) {
+            return { success: false, reason: 'invalid_payment' };
+        }
+        const amount = Math.round(Number(message.amount) * 100) / 100;
+        if (!Number.isFinite(amount) || amount <= 0) return { success: false, reason: 'invalid_amount' };
+        const referenceId = `wechat:story:send:${chatId}:${message.tavernMessageIndex}:${message.batchId}:${message.mainChatOrder}`;
+        if (this._findWalletTransactionDuplicate({ referenceId })) return { success: true, duplicate: true };
+        // A regenerated story replaces its previous spending rather than charging it again.
+        this._rollbackWalletTransactions(record => record.fromMainChatTag
+            && record.tavernMessageIndex === message.tavernMessageIndex && record.batchId
+            && record.batchId !== message.batchId);
+        const balance = this.getWalletBalance();
+        if (balance === null) return { success: false, reason: 'wallet_uninitialized' };
+        if (Number(balance) < amount) return { success: false, reason: 'insufficient_balance', amount, balanceBefore: balance };
+        const id = message.id || `story_payment_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
+        if (!this.addMessage(chatId, { ...message, id })) return { success: false, reason: 'not_added' };
+        const chat = this.getChat(chatId);
+        const label = message.type === 'transfer' ? '转账' : '红包';
+        const result = this.spendWalletBalance(amount, null, {
+            type: message.type, title: `${label}-${chat?.name || '微信好友'}`,
+            detail: message.desc || message.wish || `正文同步发送${label}`, source: 'wechat_story_payment', sourceApp: 'wechat',
+            chatId, counterparty: chat?.name || '', messageId: id, referenceId,
+            fromMainChatTag: true, timelineLinked: true, tavernMessageIndex: message.tavernMessageIndex,
+            batchId: message.batchId, date: message.date, time: message.time
+        });
+        if (!result.success) this.deleteMessagesByIds(chatId, [id]);
+        return { ...result, messageId: id };
     }
 
     spendWalletBalance(amount, chatId = null, transaction = null) {
@@ -2500,6 +2664,96 @@ export class WechatData {
         return { success: true, amount: spendAmount, balanceBefore, balanceAfter, source, reason: '' };
     }
 
+    async transferSavingsToWallet({
+        accountIndex,
+        accountTailNumber = '',
+        amount,
+        storyTime = null,
+        chatId = null
+    } = {}) {
+        const entry = this._getMutableWalletAssetProfile(chatId);
+        const safeAccountIndex = Number.parseInt(accountIndex, 10);
+        const account = entry?.profile?.savingsAccounts?.[safeAccountIndex];
+        const expectedTailNumber = String(accountTailNumber || '').trim();
+        if (!account || (expectedTailNumber && String(account.tailNumber || '') !== expectedTailNumber)) {
+            return { success: false, reason: 'account_not_found' };
+        }
+
+        const parsedAmount = Number.parseFloat(amount);
+        const transferAmount = Number.isFinite(parsedAmount) ? Math.round(parsedAmount * 100) / 100 : 0;
+        const savingsBalanceBefore = Math.max(0, Math.round((Number(account.balance) || 0) * 100) / 100);
+        const rawWalletBalance = this.getWalletBalance(chatId);
+        const walletBalanceBefore = Math.max(0, Math.round((Number(rawWalletBalance) || 0) * 100) / 100);
+        if (transferAmount <= 0) {
+            return {
+                success: false,
+                reason: 'invalid_amount',
+                amount: transferAmount,
+                savingsBalanceBefore,
+                walletBalanceBefore
+            };
+        }
+        if (savingsBalanceBefore < transferAmount) {
+            return {
+                success: false,
+                reason: 'insufficient_balance',
+                amount: transferAmount,
+                savingsBalanceBefore,
+                walletBalanceBefore
+            };
+        }
+
+        const savingsBalanceAfter = Math.round((savingsBalanceBefore - transferAmount) * 100) / 100;
+        const walletBalanceAfter = Math.round((walletBalanceBefore + transferAmount) * 100) / 100;
+        account.balance = savingsBalanceAfter;
+        if (!this.data.walletByChat) this.data.walletByChat = {};
+        this.data.walletByChat[entry.key] = walletBalanceAfter;
+        this._syncWalletAssetBalance(entry.key, walletBalanceAfter);
+
+        const resolvedStoryTime = storyTime || this._getStoryTimeFallback();
+        const tavernMessageIndex = this._getCurrentTavernMessageIndex();
+        const tailText = account.tailNumber ? `尾号${account.tailNumber}` : '储蓄卡';
+        const transferId = `wallet_bank_transfer_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+        const transaction = this._appendWalletTransaction(transferAmount, {
+            id: transferId,
+            type: 'bank_transfer',
+            title: '银行卡转入',
+            detail: `${String(account.bankName || '银行卡').trim()} · ${tailText}`,
+            source: 'wallet_bank_transfer',
+            sourceApp: 'wechat',
+            referenceId: transferId,
+            date: String(resolvedStoryTime?.date || '').trim(),
+            time: String(resolvedStoryTime?.time || '').trim(),
+            weekday: String(resolvedStoryTime?.weekday || '').trim(),
+            timestamp: Number(resolvedStoryTime?.timestamp) || undefined,
+            timelineLinked: true,
+            tavernMessageIndex,
+            balanceScope: 'wallet_transfer',
+            paymentSourceId: `bank:${safeAccountIndex}:${String(account.tailNumber || '')}`,
+            savingsAccountIndex: safeAccountIndex,
+            savingsAccountTailNumber: String(account.tailNumber || ''),
+            savingsBalanceBefore,
+            savingsBalanceAfter
+        }, {
+            affectsBalance: true,
+            balanceBefore: walletBalanceBefore,
+            balanceAfter: walletBalanceAfter,
+            walletKey: entry.key
+        });
+
+        await this.saveData();
+        return {
+            success: true,
+            amount: transferAmount,
+            account,
+            savingsBalanceBefore,
+            savingsBalanceAfter,
+            walletBalanceBefore,
+            walletBalanceAfter,
+            transaction
+        };
+    }
+
     // 设置钱包金额（初始化用）
     setWalletBalance(amount, chatId = null) {
         if (!this.data.walletByChat) this.data.walletByChat = {};
@@ -2567,11 +2821,38 @@ export class WechatData {
     
     updateUserInfo(info) {
         const updates = info && typeof info === 'object' ? { ...info } : {};
+        if (Object.prototype.hasOwnProperty.call(updates, 'avatar')) {
+            updates.avatar = normalizeWechatUserAvatar(updates.avatar);
+            updates.avatarSource = updates.avatar ? 'custom' : 'persona';
+            this._failedUserAvatarPaths?.delete(updates.avatar);
+        }
         if (Object.prototype.hasOwnProperty.call(updates, 'realName')) {
             updates.realName = String(updates.realName || '').trim();
         }
+        if (Object.prototype.hasOwnProperty.call(updates, 'offlinePromptHiddenContactIds')) {
+            updates.offlinePromptHiddenContactIds = [...new Set(
+                (Array.isArray(updates.offlinePromptHiddenContactIds) ? updates.offlinePromptHiddenContactIds : [])
+                    .map(id => String(id || '').trim())
+                    .filter(Boolean)
+            )];
+        }
         Object.assign(this.data.userInfo, updates);
         this.saveData();
+    }
+
+    getOfflinePromptHiddenContactIds() {
+        return [...new Set(
+            (Array.isArray(this.data?.userInfo?.offlinePromptHiddenContactIds)
+                ? this.data.userInfo.offlinePromptHiddenContactIds
+                : [])
+                .map(id => String(id || '').trim())
+                .filter(Boolean)
+        )];
+    }
+
+    setOfflinePromptHiddenContactIds(contactIds = []) {
+        this.updateUserInfo({ offlinePromptHiddenContactIds: contactIds });
+        return this.getOfflinePromptHiddenContactIds();
     }
 
     _normalizeChatBackground(background) {
@@ -2964,6 +3245,33 @@ export class WechatData {
     /**
      * 🔥 懒加载：只在需要时才从单独存储加载该聊天的消息
      */
+    getRedPacketStatus(message) {
+        const status = String(message?.status || '').trim();
+        if (message?.type !== 'redpacket' || ['opened', 'refunded', 'expired'].includes(status)) return status;
+        const count = Number(message.count || message.packetCount || 0);
+        if (count > 0 && (message.claims?.length || 0) >= count) return 'opened';
+        const clock = globalThis.window?.VirtualPhone?.timeManager;
+        const now = clock?.getCurrentTime?.() || clock?.getCurrentStoryTime?.();
+        if (!now?.date || !now?.time || !message.date || !message.time) return status;
+        // The clock parser falls back to real time on invalid input. Never use that fallback for expiry.
+        const validTime = value => /^(?:[01]?\d|2[0-3])[:：][0-5]\d$/.test(String(value || '').trim());
+        if (!validTime(now.time) || !validTime(message.time)
+            || !clock._parseStoryDate?.(now.date, { allowUnknownEra: true })
+            || !clock._parseStoryDate?.(message.date, { allowUnknownEra: true })) return status;
+        if (clock._isSameStoryEra && !clock._isSameStoryEra(message, now)) return status;
+        const sentAt = clock.parseTimeToTimestamp?.({ date: message.date, time: message.time });
+        const nowAt = clock.parseTimeToTimestamp?.(now);
+        return Number.isFinite(sentAt) && Number.isFinite(nowAt) && nowAt - sentAt >= 24 * 60 * 60 * 1000
+            ? 'expired' : status;
+    }
+
+    getRedPacketStatusText(message) {
+        const status = this.getRedPacketStatus(message);
+        const partial = (message?.claims?.length || 0) > 0;
+        if (status === 'expired') return partial ? '部分领取，剩余已过期' : '未领取，已过期';
+        return status === 'opened' ? '已领取' : status === 'refunded' ? '已退回' : partial ? '部分领取' : '未领取';
+    }
+
     getMessages(chatId) {
         const isFirstRuntimeLoad = !this._messagesLoaded[chatId];
 
@@ -3277,6 +3585,10 @@ export class WechatData {
     }
     
        addMessage(chatId, message) {
+        if (!message.type || message.type === 'text') {
+            const file = parseWechatFile(message.content);
+            if (file) Object.assign(message, file);
+        }
         // 🔥 关键修复：先触发懒加载，避免在“未打开聊天”的情况下把历史消息数组覆盖成空
         const loadedMessages = this.getMessages(chatId);
         if (!Array.isArray(loadedMessages)) {
@@ -3430,6 +3742,7 @@ export class WechatData {
                 return String(existing?.from || '') === msgFrom
                     && String(existing?.content || '') === msgContent
                     && String(existing?.type || 'text') === msgType
+                    && (!message.offlineCallDecision || existing.mainChatOrder === message.mainChatOrder)
                     && hasSamePaymentTarget;
             };
 
@@ -3668,6 +3981,12 @@ getMessagePreview(message) {
             return '[万象任务邀请]';
         case 'poker_card':
             return '[德州扑克分享]';
+        case 'forward_card':
+            return '[聊天记录]';
+        case 'group_invitation':
+            return `[群聊邀请] ${message.groupInvitationName || ''}`;
+        case 'file_card':
+            return `[文件] ${message.fileTitle || '文件'}`;
         case 'werewolf_card':
             return '[狼人杀复盘分享]';
         case 'undercover_card':
@@ -3934,6 +4253,102 @@ getWeekday(date) {
             return true;
         }
         return false;
+    }
+
+    _syncAiAvatarToSocial(contact, avatar) {
+        const previous = this.globalSocialStore?.getContactsByApp?.('wechat')?.find(item => item.appContactId === contact.id);
+        this.globalSocialStore?.upsertContact?.({
+            app: 'wechat', appContactId: contact.id, name: contact.name, avatar,
+            relation: previous?.relation || contact.relation || '', extra: previous?.extra || {}
+        });
+    }
+
+    getGroupMemberAvatar(chatId, memberName) {
+        const chat = this.getChat(chatId);
+        const key = this._normalizeLookupName(memberName);
+        const profiles = chat?.memberAvatarOverrides;
+        return profiles && Object.prototype.hasOwnProperty.call(profiles, key)
+            ? String(profiles[key]?.avatar || '') : '';
+    }
+
+    resolveAiAvatarTarget(chatId, senderName) {
+        const chat = this.getChat(chatId);
+        if (!chat) return null;
+        if (chat.type !== 'group') return this.getContact(chat.contactId) || this.getContactByName(chat.name);
+        const raw = String(senderName || '').trim();
+        const key = this._normalizeLookupName(raw);
+        const user = this.getUserInfo();
+        if (!key || raw === 'me' || key === this._normalizeLookupName(user.name)) return null;
+        const contact = this.getContact(raw) || this.findContactByAlias(raw);
+        const aliases = [raw, ...(contact ? this._getContactAliasValues(contact) : [])];
+        const members = Array.isArray(chat.members) && chat.members.length ? chat.members
+            : this.getMessages(chatId).map(message => message.from).filter(name => name && name !== 'system' && name !== 'me');
+        const member = members.find(name => name === contact?.id
+            || aliases.some(alias => this._normalizeLookupName(alias) === this._normalizeLookupName(name)));
+        if (!member) return null;
+        if (contact) return contact;
+        const memberKey = this._normalizeLookupName(member);
+        const profiles = chat.memberAvatarOverrides || {};
+        const profile = Object.prototype.hasOwnProperty.call(profiles, memberKey) ? profiles[memberKey] : {};
+        return {
+            ...profile,
+            id: `group-member:${chatId}:${memberKey}`, name: String(member).trim(),
+            groupAvatarChatId: chatId, groupAvatarMemberKey: memberKey
+        };
+    }
+
+    updateAiAvatarTarget(target, updates) {
+        if (!target.groupAvatarChatId) return this.updateContact(target.id, updates);
+        const chat = this.getChat(target.groupAvatarChatId);
+        if (!chat) return false;
+        const profiles = chat.memberAvatarOverrides || {};
+        // Computed properties also handle names such as "__proto__" as ordinary keys.
+        chat.memberAvatarOverrides = { ...profiles, [target.groupAvatarMemberKey]: { ...target, ...updates } };
+        this.saveData();
+        return true;
+    }
+
+    applyAiAvatarChange(chatId, senderName, image, fields = {}) {
+        const chat = this.getChat(chatId);
+        if (!chat || !/^\/backgrounds\//i.test(String(image || '')) || String(image).includes('..')) return false;
+        const contact = this.resolveAiAvatarTarget(chatId, senderName);
+        if (!contact) return false;
+        const previousAvatar = contact.avatar || (chat.type !== 'group' ? chat.avatar : '') || '';
+        if (previousAvatar === image) return false;
+        const event = this.addMessage(chatId, {
+            ...fields,
+            from: 'system', type: 'system',
+            content: `${this.getContactDisplayName(contact) || contact.name} 已更换头像`,
+            avatarChange: { contactId: contact.id, previousAvatar, nextAvatar: image,
+                ...(contact.groupAvatarChatId ? { groupChatId: contact.groupAvatarChatId, memberKey: contact.groupAvatarMemberKey, memberName: contact.name } : {}) }
+        });
+        if (!event) return false;
+        this.updateAiAvatarTarget(contact, { avatar: image });
+        this._syncAiAvatarToSocial(contact, image);
+        return true;
+    }
+
+    _restoreDeletedAvatarChanges(messages = []) {
+        [...messages].reverse().forEach(message => {
+            const change = message?.avatarChange;
+            if (!change) return;
+            // Rebase later events when an older notice is removed before a newer one.
+            Object.entries(this.data.messages || {}).forEach(([chatId, remaining]) => {
+                for (const item of remaining || []) {
+                    if (item.avatarChange?.contactId === change.contactId && item.avatarChange.previousAvatar === change.nextAvatar) {
+                        item.avatarChange.previousAvatar = change.previousAvatar;
+                        this._messagesDirty[chatId] = true;
+                    }
+                }
+            });
+            const group = change.groupChatId ? this.getChat(change.groupChatId) : null;
+            const contact = change.groupChatId
+                ? group?.memberAvatarOverrides?.[change.memberKey]
+                : this.data.contacts.find(item => item.id === change.contactId);
+            if (!contact || contact.avatar !== change.nextAvatar) return;
+            this.updateAiAvatarTarget(contact, { avatar: change.previousAvatar, aiAvatarSource: '', aiAvatarImagePath: '' });
+            this._syncAiAvatarToSocial(contact, change.previousAvatar);
+        });
     }
 
     // 🔥 同步头像到所有相关位置（聊天、联系人）
@@ -5297,6 +5712,16 @@ parseAIResponse(text) {
         return paymentTargetId !== '' && targetIds.has(paymentTargetId);
     }
      
+    _rollbackInvitedGroups(predicate) {
+        const groups = (this.data.chats || []).filter(chat => chat.type === 'group'
+            && chat.groupInvitation && predicate(chat.groupInvitation));
+        groups.forEach(chat => {
+            chat.unread = 0;
+            this.deleteChat(chat.id);
+        });
+        return groups.length > 0;
+    }
+
     // 精确替换某一酒馆楼层产出的微信正文消息，用于用户手动编辑正文 <wechat> 后重放该楼层。
     removeMainChatTagMessagesAtFloor(targetTavernIndex) {
         const targetIndex = Number.parseInt(targetTavernIndex, 10);
@@ -5314,6 +5739,7 @@ parseAIResponse(text) {
         const matchesTargetFloor = record => (record?.fromMainChatTag === true || record?.timelineLinked === true)
             && Number(record.tavernMessageIndex) === targetIndex;
         const rollbackPaymentTargetIds = this._collectRollbackPaymentTargetIds(matchesTargetFloor);
+        isDirty = this._rollbackInvitedGroups(matchesTargetFloor);
 
         for (const chatId in this.data.messages) {
             const messages = Array.isArray(this.data.messages[chatId]) ? this.data.messages[chatId] : [];
@@ -5402,6 +5828,7 @@ parseAIResponse(text) {
             && Number.isFinite(Number(record.tavernMessageIndex))
             && Number(record.tavernMessageIndex) >= Number(targetTavernIndex);
         const rollbackPaymentTargetIds = this._collectRollbackPaymentTargetIds(matchesRollbackRange);
+        isDirty = this._rollbackInvitedGroups(matchesRollbackRange);
 
         for (const chatId in this.data.messages) {
             const originalLen = this.data.messages[chatId].length;
@@ -5776,6 +6203,18 @@ parseAIResponse(text) {
         });
         this._messagesDirty[chat.id] = true;
 
+        if (chat.memberAvatarOverrides && Object.prototype.hasOwnProperty.call(chat.memberAvatarOverrides, previousKey)) {
+            const profile = chat.memberAvatarOverrides[previousKey];
+            delete chat.memberAvatarOverrides[previousKey];
+            chat.memberAvatarOverrides = { ...chat.memberAvatarOverrides, [nextKey]: {
+                ...profile, id: `group-member:${chatId}:${nextKey}`, name: nextName, groupAvatarMemberKey: nextKey
+            } };
+            messages.forEach(message => {
+                if (message.avatarChange?.groupChatId === chatId && message.avatarChange.memberKey === previousKey) {
+                    Object.assign(message.avatarChange, { memberKey: nextKey, memberName: nextName, contactId: `group-member:${chatId}:${nextKey}` });
+                }
+            });
+        }
         const oldMapKey = this._getContactGenderMapKey(previousName);
         const genderMap = this.getContactGenderMap();
         const avatarGroupMap = this.getContactAvatarGroupMap();
@@ -5848,6 +6287,7 @@ addCustomEmoji(emojiData) {
         name: String(emojiData?.name || '').trim() || `表情${(this.data.customEmojis?.length || 0) + 1}`,
         description: String(emojiData?.description || emojiData?.name || '').trim() || `表情${(this.data.customEmojis?.length || 0) + 1}`,
         image: emojiData.image,
+        group: emojiData?.group === 'avatar' ? 'avatar' : 'default',
         createdAt: new Date().toISOString()
     };
     

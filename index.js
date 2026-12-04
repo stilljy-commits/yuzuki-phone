@@ -14,9 +14,23 @@
 // SillyTavern 扩展插件
 // ========================================
 
+import { captureWechatPaymentState, parseWechatPaymentAction } from './apps/wechat/payment-action.js';
+import { getTavernUserAvatarCandidates } from './apps/wechat/user-avatar.js';
+import { resolveOfflineWechatCallDecisions } from './apps/wechat/offline-call-decision.js?v=20261120-story-call-end';
 import { tokenizeWangxiangTaskTags } from './apps/wangxiang/wangxiang-task-parser.js';
 import { PhoneCallData, parseSmsMessagesFromText } from './apps/phone/phone-data.js';
 import { showIncomingSmsPopup } from './apps/phone/sms-popup.js';
+import {
+    acceptWechatFriendRequest,
+    parseWechatFriendRequests
+} from './apps/wechat/friend-request.js?v=20261027-offline-friend-request';
+import {
+    acceptWechatGroupInvitation,
+    findWechatInvitationFriend,
+    findWechatInvitedGroup,
+    isWechatGroupInvitationCurrent,
+    parseWechatGroupInvitations
+} from './apps/wechat/group-invitation.js?v=20261118-offline-group-invitation';
 import {
     getPhoneFloatingEntryReceiptFile,
     PHONE_FLOATING_ENTRY_DEFAULT_STYLE,
@@ -28,8 +42,10 @@ import {
     parseOfflineWechatPayments,
     renderOfflineWechatPaymentReceipt
 } from './apps/wechat/offline-payment.js?v=1.6.1&r=20261011-payment-boundaries-and-flexible-years';
-import { parseWechatVoiceContent } from './apps/wechat/voice-text.js?v=20261019-voice-picker';
+import { parseWechatVoiceContent } from './apps/wechat/voice-text.js?v=20261204-integration171';
+import { parseWechatFile, formatWechatFile, tokenizeWechatFiles } from './apps/wechat/file-message.js';
 import { StoryImageAutoScheduler } from './apps/album/story-image-auto-scheduler.js';
+import { createPublicImageAPI } from './config/public-image-api.js?v=1';
 import { buildInlineReplyWechatList } from './apps/wechat/inline-reply-order.js';
 import {
     combineMofoBeautifyTemplate,
@@ -39,14 +55,15 @@ import {
 } from './apps/mofo/mofo-renderer.js';
 
 const ST_PHONE_BASE_URL = new URL('./', import.meta.url).href;
-const ST_PHONE_VERSION = '1.6.4-p1';
-const ST_PHONE_CSS_REVISION = '20261021-worldbook-entry-search';
+const ST_PHONE_VERSION = '1.7.1-p1';
+const ST_PHONE_CSS_REVISION = '20261118-online-group-invitation';
 const ST_PHONE_APP_SWIPE_REVISION = '20261002-wechat-chat-return';
-const ST_PHONE_ALBUM_MODULE_REVISION = '20261021-user-fixed-tags';
-const ST_PHONE_WECHAT_MODULE_REVISION = '20261022-integration164';
+const ST_PHONE_ALBUM_MODULE_REVISION = '20261114-stable-picture-icons';
+const ST_PHONE_WECHAT_MODULE_REVISION = '20261204-integration171';
 const ST_PHONE_WEIBO_MODULE_REVISION = '20261002-first-return-guard';
 const ST_PHONE_X_MODULE_REVISION = '20261010-publish-guard';
 const ST_PHONE_HONEY_ASSET_REVISION = '20261003-theme-media-recovery';
+const ST_PHONE_WANGXIANG_MODULE_REVISION = '20261106-cleanup-actions';
 const ST_PHONE_GLOBAL_CSS_URL = new URL(`./phone.css?v=${ST_PHONE_VERSION}&r=${ST_PHONE_CSS_REVISION}`, import.meta.url).href;
 const ST_PHONE_REGULAR_FONT_URL = new URL('./assets/vendor/fontawesome/fa-regular-400.woff2', import.meta.url).href;
 const ST_PHONE_HONEY_MODULE_URL = new URL(`./apps/honey/honey-app.js?v=${ST_PHONE_VERSION}&r=${ST_PHONE_HONEY_ASSET_REVISION}`, import.meta.url).href;
@@ -146,14 +163,15 @@ const WECHAT_INITIAL_ENABLED_OFFLINE_KEYS = [
     'offline-group-chat-enabled'
 ];
 const WECHAT_OFFLINE_INJECTION_USER_SET_SUFFIX = '-user-set';
+const WECHAT_OFFLINE_INTEROP_PREFERENCE_SUFFIX = '-interop-preference';
 const WECHAT_MESSAGE_SOUND_URL = new URL('./assets/sounds/iphone-message-notification.mp3', ST_PHONE_BASE_URL).href;
 const ST_PHONE_CURRENT_UPDATE = {
     version: ST_PHONE_VERSION,
-    date: '2026-10-22',
+    date: '2026-12-04',
     items: [
-        "【整合】合入原版1.6.4全部更新：联系人身份、长聊天分页、相册性能与下载、世界书搜索、生图及Vibe支持。",
-        "【保留】本地试听库、音色使用人数排序、稳定绑定、头像裁剪、对方先说以及心情与完整语气展示。",
-        "【适配】重要角色表按真实姓名/别名匹配新版昵称与备注，保留手动详情与已有音色，不编造人物凑数。"
+        "【整合】同步原版 1.7.1 的微信转发、文字文件、群邀请、头像与通话更新，以及钱包、生图、日记、桌面和移动端修复。",
+        "【保留】豆包音色池、本地试听和 ZIP 备份、音色使用人数、重要角色表补全与人物详情。",
+        "【保留】头像裁剪、让对方先说、语音心情和完整语气，并兼容新版微信聊天。"
     ]
 };
 
@@ -232,6 +250,8 @@ if (window.GGP_Loaded) {
     let modulesLoaded = false;
     let _lastWechatConversationId = null; // 防串味：角色卡 + 酒馆聊天文件联合标识
     let _globalCssLoadingPromise = null;
+    let _phoneCssIsolationObserver = null;
+    let _phoneCssIsolationFrame = null;
     let _phoneStableViewportHeight = 0;
     let _phoneStableViewportWidth = 0;
     let _phoneViewportResizeTimer = null;
@@ -1473,9 +1493,9 @@ if (window.GGP_Loaded) {
             import('./config/storage.js?v=20261006-story-upload-console-cleanup'),
             import('./config/api-manager.js?v=20261009-unified-sse-parser'),
             import('./config/time-manager.js'),    // 👈 取消懒加载
-        import('./config/prompt-manager.js?v=20261021-story-fixed-character-tags'),  // 👈 取消懒加载
+        import('./config/prompt-manager.js?v=20261120-call-end-example'),  // 👈 取消懒加载
             import('./config/tts-manager.js?v=20260607-mimo-relay-worker'),
-        import('./config/image-generation-manager.js?v=20261021-nai-character-coordinates'),
+        import('./config/image-generation-manager.js?v=20261114-public-image-api'),
             import('./config/worldbook-manager.js?v=20261021-worldbook-lazy-load')
         ]);
 
@@ -1522,9 +1542,9 @@ if (window.GGP_Loaded) {
             homeScreenModule,
             imageUploadModule
         ] = await Promise.all([
-            import(`./phone/phone-shell.js?v=${ST_PHONE_VERSION}&r=${ST_PHONE_CSS_REVISION}`),
-            import(`./phone/home-screen.js?v=${ST_PHONE_VERSION}&r=${ST_PHONE_CSS_REVISION}`),
-            import(`./apps/settings/image-upload.js?v=${ST_PHONE_VERSION}&r=20261021-album-media-cache`)
+            import(`./phone/phone-shell.js?v=${ST_PHONE_VERSION}&r=${ST_PHONE_CSS_REVISION}-20261115-view-layer-visibility`),
+            import(`./phone/home-screen.js?v=${ST_PHONE_VERSION}&r=20261119-home-persona-avatar`),
+            import(`./apps/settings/image-upload.js?v=${ST_PHONE_VERSION}&r=20261108-original-background`)
         ]);
 
         PhoneShell = phoneShellModule.PhoneShell;
@@ -1552,7 +1572,7 @@ if (window.GGP_Loaded) {
     // 🔥 按需加载设置模块
     async function loadSettingsModule() {
         if (!SettingsApp) {
-            const module = await import(`./apps/settings/settings-app.js?v=${ST_PHONE_VERSION}&r=${ST_PHONE_APP_SWIPE_REVISION}`);
+            const module = await import(`./apps/settings/settings-app.js?v=${ST_PHONE_VERSION}&r=${ST_PHONE_APP_SWIPE_REVISION}-20261118-icon-upload-preview`);
             SettingsApp = module.SettingsApp;
         }
         return SettingsApp;
@@ -2074,6 +2094,16 @@ if (window.GGP_Loaded) {
         return true;
     }
 
+    function isNewChatPhoneMigrationPopup(control) {
+        const popup = control?.closest?.('.popup, #dialogue_popup, [data-dialogue-type]');
+        if (!popup) return false;
+
+        // TT 将确认标题译为“开始新的聊天？”，不能依赖原生酒馆的中文文案。
+        // 删除旧聊天复选框和 i18n 键在不同语言/前端中保持稳定。
+        if (popup.querySelector?.('#del_chat_checkbox, [data-i18n="Start new chat?"]')) return true;
+        return /开始\s*新(?:的)?\s*聊天|Start new chat/i.test(String(popup.textContent || ''));
+    }
+
     function bindNewChatPhoneDataMigration() {
         if (window.__stPhoneNewChatMigrationBound) return;
         window.__stPhoneNewChatMigrationBound = true;
@@ -2086,23 +2116,22 @@ if (window.GGP_Loaded) {
                 return;
             }
 
-            const confirmBtn = target?.closest?.('.popup-button-ok.result-control, .popup-button-ok');
-            if (confirmBtn && _pendingNewChatPhoneDataMigration) {
-                const popup = confirmBtn.closest?.('.popup, .popup-body, [data-dialogue-type]');
-                const text = String(popup?.textContent || document.querySelector('.popup-body')?.textContent || '');
-                if (/开始新聊天|Start new chat/i.test(text)) {
-                    _pendingNewChatPhoneDataMigration.confirmedAt = Date.now();
-                }
+            const confirmBtn = target?.closest?.('.popup-button-ok, #dialogue_popup_ok');
+            if (confirmBtn && _pendingNewChatPhoneDataMigration && isNewChatPhoneMigrationPopup(confirmBtn)) {
+                _pendingNewChatPhoneDataMigration.confirmedAt = Date.now();
                 return;
             }
 
-            const cancelBtn = target?.closest?.('.popup-button-cancel.result-control, .popup-button-cancel');
-            if (cancelBtn && _pendingNewChatPhoneDataMigration) {
-                const popup = cancelBtn.closest?.('.popup, .popup-body, [data-dialogue-type]');
-                const text = String(popup?.textContent || document.querySelector('.popup-body')?.textContent || '');
-                if (/开始新聊天|Start new chat/i.test(text)) {
-                    cancelPendingPhoneDataMigration('new_chat_cancelled');
-                }
+            const cancelBtn = target?.closest?.('.popup-button-cancel, .popup-button-close, #dialogue_popup_cancel');
+            if (cancelBtn && _pendingNewChatPhoneDataMigration && isNewChatPhoneMigrationPopup(cancelBtn)) {
+                cancelPendingPhoneDataMigration('new_chat_cancelled');
+            }
+        }, true);
+
+        // WebKit 的返回/关闭操作通过 dialog cancel 事件取消，不一定点击取消按钮。
+        document.addEventListener('cancel', (event) => {
+            if (_pendingNewChatPhoneDataMigration && isNewChatPhoneMigrationPopup(event.target)) {
+                cancelPendingPhoneDataMigration('new_chat_cancelled');
             }
         }, true);
     }
@@ -2295,6 +2324,192 @@ if (window.GGP_Loaded) {
                 await handleWechatHoneyInviteAction({ action, contactName: safeContactName, chatId, message });
             });
         });
+    }
+
+    const wechatFriendRequestPopupQueue = [];
+    const seenWechatFriendRequestFingerprints = new Set();
+    let wechatFriendRequestPopupActive = false;
+    let activeWechatRequestItem = null;
+    const acceptedWechatGroupInvitationIds = new Map();
+
+    async function getWechatDataForFriendRequest() {
+        if (!window.VirtualPhone) window.VirtualPhone = {};
+        let wechatData = window.VirtualPhone.wechatApp?.wechatData
+            || window.VirtualPhone.cachedWechatData
+            || null;
+        if (wechatData) return wechatData;
+        const module = await import('./apps/wechat/wechat-data.js?v=20261204-integration171');
+        wechatData = new module.WechatData(storage);
+        window.VirtualPhone.cachedWechatData = wechatData;
+        return wechatData;
+    }
+
+    function refreshWechatAfterFriendRequest() {
+        const wechatApp = window.VirtualPhone?.wechatApp;
+        if (!wechatApp) return;
+        if (window.VirtualPhone.cachedWechatData && wechatApp.wechatData !== window.VirtualPhone.cachedWechatData) {
+            wechatApp.wechatData = window.VirtualPhone.cachedWechatData;
+        }
+        if (!document.querySelector('.call-fullscreen')) wechatApp.render?.();
+    }
+
+    function showNextWechatFriendRequestPopup() {
+        // 手机面板被关闭/重绘后，旧 overlay 可能已被 DOM 一并移除；不要让 active 状态卡死队列。
+        if (wechatFriendRequestPopupActive
+            && !document.getElementById('st-phone-wechat-friend-request-modal')) {
+            wechatFriendRequestPopupActive = false;
+        }
+        if (wechatFriendRequestPopupActive || wechatFriendRequestPopupQueue.length === 0) return;
+        const item = wechatFriendRequestPopupQueue.shift();
+        const request = item.request || {};
+        const isGroupInvitation = item.kind === 'group-invitation';
+        if (isGroupInvitation && !isCurrentWechatGroupInvitation(item)) {
+            setTimeout(showNextWechatFriendRequestPopup, 0);
+            return;
+        }
+        activeWechatRequestItem = item;
+        wechatFriendRequestPopupActive = true;
+        document.getElementById('st-phone-wechat-friend-request-modal')?.remove();
+
+        const overlay = document.createElement('div');
+        overlay.id = 'st-phone-wechat-friend-request-modal';
+        overlay.className = 'st-phone-wechat-friend-request-modal';
+        overlay.innerHTML = `
+            <div class="st-phone-wechat-friend-request-panel" role="dialog" aria-modal="true" aria-labelledby="st-phone-wechat-friend-request-title">
+                <div class="st-phone-wechat-friend-request-brand">
+                    <span class="st-phone-wechat-friend-request-icon"><i class="fa-brands fa-weixin"></i></span>
+                    <span>微信</span>
+                </div>
+                <div id="st-phone-wechat-friend-request-title" class="st-phone-wechat-friend-request-title">${isGroupInvitation ? '群聊邀请' : '好友申请'}</div>
+                <div class="st-phone-wechat-friend-request-profile">
+                    <span class="st-phone-wechat-friend-request-avatar"><i class="fa-solid fa-user"></i></span>
+                    <div class="st-phone-wechat-friend-request-identity">
+                        <strong>${escapePhoneHtml(isGroupInvitation ? request.groupName : request.nickname)}</strong>
+                        <span>${isGroupInvitation ? `邀请人：${escapePhoneHtml(request.inviter)}` : `${escapePhoneHtml(request.realName)} · ${escapePhoneHtml(request.gender)}`}</span>
+                    </div>
+                </div>
+                ${isGroupInvitation ? `<div class="st-phone-wechat-group-invitation-members">群成员：${escapePhoneHtml((request.members || []).join('、'))}</div>` : ''}
+                <div class="st-phone-wechat-friend-request-reason">${request.reason ? escapePhoneHtml(request.reason) : (isGroupInvitation ? '邀请你加入群聊' : '请求添加你为朋友')}</div>
+                <div class="st-phone-wechat-friend-request-actions">
+                    <button type="button" data-action="reject" class="st-phone-wechat-friend-request-button is-reject">拒绝</button>
+                    <button type="button" data-action="accept" class="st-phone-wechat-friend-request-button is-accept">接受</button>
+                </div>
+            </div>
+        `;
+        // 挂到 html 根节点：body/手机面板可能被主题或抽屉加 transform，
+        // 会改变 fixed 的包含块并把弹窗顶到上方；根节点能保持真正的视口坐标系。
+        (document.documentElement || document.body).appendChild(overlay);
+
+        const finish = () => {
+            overlay.remove();
+            if (activeWechatRequestItem !== item) return;
+            activeWechatRequestItem = null;
+            wechatFriendRequestPopupActive = false;
+            setTimeout(showNextWechatFriendRequestPopup, 80);
+        };
+        overlay.querySelector('[data-action="reject"]')?.addEventListener('click', finish);
+        let accepting = false;
+        overlay.querySelector('[data-action="accept"]')?.addEventListener('click', async () => {
+            if (accepting) return;
+            accepting = true;
+            const buttons = overlay.querySelectorAll('.st-phone-wechat-friend-request-button');
+            buttons.forEach(button => { button.disabled = true; });
+            try {
+                const wechatData = await getWechatDataForFriendRequest();
+                if (isGroupInvitation) {
+                    if (activeWechatRequestItem !== item || !isCurrentWechatGroupInvitation(item)) return;
+                    const result = acceptWechatGroupInvitation(wechatData, request, item.source);
+                    acceptedWechatGroupInvitationIds.set(item.fingerprint, result.chat.id);
+                    const wechatApp = window.VirtualPhone?.wechatApp;
+                    if (wechatApp && document.querySelector('.phone-view-current .wechat-app') && !wechatApp.currentChat) {
+                        refreshWechatAfterFriendRequest();
+                    }
+                    showUnifiedPhoneNotification('微信', result.status === 'joined'
+                        ? `已加入群聊：${result.chat.name}` : `你已在群聊：${result.chat.name}`, '💬');
+                    return;
+                }
+                const result = acceptWechatFriendRequest(wechatData, request);
+                if (window.VirtualPhone?.wechatApp && window.VirtualPhone.wechatApp.wechatData !== wechatData) {
+                    window.VirtualPhone.wechatApp.wechatData = wechatData;
+                }
+                refreshWechatAfterFriendRequest();
+                if (result.status === 'created') {
+                    showUnifiedPhoneNotification('微信', `已添加好友：${request.nickname}`, '💬', {
+                        name: '微信',
+                        content: `你已通过 ${request.nickname} 的好友申请`,
+                        timeText: '刚刚',
+                        senderKey: `wechat:friend-request:${result.contact?.id || request.realName}`
+                    });
+                } else if (result.status === 'restored') {
+                    showUnifiedPhoneNotification('微信', `${request.realName} 已恢复到线下好友列表`, '💬');
+                } else {
+                    showUnifiedPhoneNotification('微信', `${request.realName} 已经是你的好友`, '💬');
+                }
+            } catch (error) {
+                console.error(isGroupInvitation ? '[微信群聊邀请] 接受失败:' : '[微信好友申请] 接受失败:', error);
+                showUnifiedPhoneNotification('微信', `${isGroupInvitation ? '接受群聊邀请' : '接受好友申请'}失败：${error?.message || error}`, '⚠️');
+            } finally {
+                finish();
+            }
+        });
+    }
+
+    function processWechatFriendRequestTags(text, source = {}) {
+        const requests = parseWechatFriendRequests(text);
+        if (requests.length === 0) return 0;
+        const conversationId = getCurrentTavernConversationIdentity();
+        const floor = Number(source.tavernMessageIndex);
+        const swipeId = Number(source.swipeId || 0);
+        requests.forEach((request, index) => {
+            const fingerprint = [conversationId, floor, swipeId, source.batchId || '', index, request.realName, request.nickname].join('::');
+            if (seenWechatFriendRequestFingerprints.has(fingerprint)) return;
+            seenWechatFriendRequestFingerprints.add(fingerprint);
+            wechatFriendRequestPopupQueue.push({ request, fingerprint });
+        });
+        showNextWechatFriendRequestPopup();
+        return requests.length;
+    }
+
+    function isCurrentWechatGroupInvitation(item) {
+        return isWechatGroupInvitationCurrent(item, window.SillyTavern?.getContext?.(), getCurrentTavernConversationIdentity());
+    }
+
+    async function processWechatGroupInvitationTags(text, source = {}) {
+        const conversationId = getCurrentTavernConversationIdentity();
+        const scopedSource = { ...source, conversationId };
+        const isSuperseded = item => item.kind === 'group-invitation'
+            && item.source?.conversationId === conversationId
+            && Number(item.source?.tavernMessageIndex) === Number(source.tavernMessageIndex)
+            && item.source?.batchId !== source.batchId;
+        for (let index = wechatFriendRequestPopupQueue.length - 1; index >= 0; index--) {
+            if (isSuperseded(wechatFriendRequestPopupQueue[index])) wechatFriendRequestPopupQueue.splice(index, 1);
+        }
+        if (activeWechatRequestItem && isSuperseded(activeWechatRequestItem)) {
+            document.getElementById('st-phone-wechat-friend-request-modal')?.remove();
+            activeWechatRequestItem = null;
+            wechatFriendRequestPopupActive = false;
+        }
+        const invitations = parseWechatGroupInvitations(text);
+        if (!invitations.length) { showNextWechatFriendRequestPopup(); return; }
+        const wechatData = await getWechatDataForFriendRequest();
+        if (conversationId !== getCurrentTavernConversationIdentity()) return;
+        invitations.forEach((request, index) => {
+            const item = { kind: 'group-invitation', request, source: scopedSource };
+            if (!isCurrentWechatGroupInvitation(item) || findWechatInvitedGroup(wechatData, request.groupName)
+                || !findWechatInvitationFriend(wechatData, request.inviter)) return;
+            const fingerprint = [conversationId, source.tavernMessageIndex, source.swipeId || 0,
+                source.batchId || '', 'group-invitation', index, JSON.stringify(request)].join('::');
+            const acceptedGroupId = acceptedWechatGroupInvitationIds.get(fingerprint);
+            if (acceptedGroupId && !(wechatData.getChatList?.() || []).some(chat => chat.id === acceptedGroupId)) {
+                // The group was removed by a timeline rollback; the same invitation can be offered again.
+                seenWechatFriendRequestFingerprints.delete(fingerprint);
+                acceptedWechatGroupInvitationIds.delete(fingerprint);
+            }
+            if (seenWechatFriendRequestFingerprints.has(fingerprint)) return;
+            seenWechatFriendRequestFingerprints.add(fingerprint);
+            wechatFriendRequestPopupQueue.push({ ...item, fingerprint });
+        });
+        showNextWechatFriendRequestPopup();
     }
 
     function compareSemver(a, b) {
@@ -2554,22 +2769,10 @@ if (window.GGP_Loaded) {
     }
 
     function getMofoUserAvatarUrl() {
-        const selectors = [
-            '#user_avatar_block .avatar-container.selected img',
-            '#rm_button_panel_persona img'
-        ];
+        // 优先读取当前 Persona 的实时绑定，不依赖头像列表是否已挂载。
         for (const doc of getMofoHostDocuments()) {
-            for (const selector of selectors) {
-                const image = doc.querySelector?.(selector);
-                const source = String(image?.currentSrc || image?.src || image?.getAttribute?.('src') || '').trim();
-                if (source) return source;
-            }
-            const userMessageAvatars = doc.querySelectorAll?.('.mes[is_user="true"] .mesAvatarWrapper .avatar img') || [];
-            for (let index = userMessageAvatars.length - 1; index >= 0; index -= 1) {
-                const image = userMessageAvatars[index];
-                const source = String(image?.currentSrc || image?.src || image?.getAttribute?.('src') || '').trim();
-                if (source) return source;
-            }
+            const candidates = getTavernUserAvatarCandidates({ document: doc, context: getContext?.() });
+            if (candidates.length) return candidates[0];
         }
         return '';
     }
@@ -2880,7 +3083,7 @@ if (window.GGP_Loaded) {
             const latestTime = currentTime || tm?.getCurrentStoryTime?.();
             if (!latestTime?.date) return [];
 
-            const module = await import('./apps/wechat/wechat-data.js?v=20261022-integration164');
+            const module = await import('./apps/wechat/wechat-data.js?v=20261204-integration171');
             if (!window.VirtualPhone) window.VirtualPhone = {};
             const existingWechatData = window.VirtualPhone.wechatApp?.wechatData
                 || window.VirtualPhone.cachedWechatData
@@ -3038,11 +3241,6 @@ if (window.GGP_Loaded) {
             const chat = Array.isArray(ctx?.chat) ? ctx.chat : [];
             if (chat.length === 0) return item || null;
 
-            const escapeRegex = (value) => String(value || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-            const tagRegex = new RegExp(
-                `(?:<|&lt;)\\s*${escapeRegex(tagName)}\\s*(?:>|&gt;)[\\s\\S]*?(?:<|&lt;)\\s*\\/\\s*${escapeRegex(tagName)}\\s*(?:>|&gt;)`,
-                'i'
-            );
             for (let index = chat.length - 1; index >= 0; index -= 1) {
                 const message = chat[index] || {};
                 const swipeIndex = Number.isInteger(message.swipe_id) ? message.swipe_id : null;
@@ -3054,7 +3252,8 @@ if (window.GGP_Loaded) {
 
                 const text = candidates
                     .map(value => String(value || ''))
-                    .find(value => value && tagRegex.test(value));
+                    .find(value => value && mofoData.findTagBlocksFromText(value)
+                        .some(block => block.item.id === item.id));
                 if (!text) continue;
 
                 mofoData.applyTagUpdatesFromText(text, { source: 'current_chat_preview', messageIndex: index });
@@ -3108,6 +3307,513 @@ if (window.GGP_Loaded) {
     //  新增：魔坊动态更新气泡 & 全局速览弹窗
     // ==========================================
     if (!window.VirtualPhone) window.VirtualPhone = {};
+    function ensureMofoGlobalStyles(hostDoc) {
+        let style = hostDoc.getElementById('mofo-global-bubble-style');
+        if (!style) {
+            style = hostDoc.createElement('style');
+            style.id = 'mofo-global-bubble-style';
+            (hostDoc.head || hostDoc.documentElement).appendChild(style);
+        }
+        style.textContent = `
+            #mofo-global-bubble-root {
+                position: fixed;
+                inset: 0;
+                z-index: 2147483646;
+                pointer-events: none;
+                isolation: isolate;
+                --mofo-bubble-accent: var(--SmartThemeShadowColor, var(--SmartThemeQuoteColor, #a1aebb));
+                --mofo-bubble-text: var(--SmartThemeBodyColor, #3f3737);
+                --mofo-bubble-highlight: var(--SmartThemeBlurTintColor, rgba(255,255,255,0.82));
+            }
+            .mofo-update-bubble {
+                position: fixed;
+                width: 44px;
+                height: 44px;
+                padding: 0;
+                transform: translate(-50%, -50%) scale(0.9);
+                border-radius: 50%;
+                display: flex;
+                align-items: center;
+                justify-content: center;
+                background:
+                    radial-gradient(150% 150% at 30% 30%, color-mix(in srgb, var(--mofo-bubble-highlight) 32%, transparent), rgba(255,255,255,0.02)),
+                    color-mix(in srgb, var(--mofo-bubble-accent) 10%, transparent);
+                box-shadow:
+                    inset 6px 0 12px color-mix(in srgb, var(--mofo-bubble-accent) 30%, rgba(255,255,255,0.2)),
+                    inset -6px 0 12px color-mix(in srgb, var(--mofo-bubble-accent) 18%, rgba(255,255,255,0.18)),
+                    inset 0 -6px 12px color-mix(in srgb, var(--mofo-bubble-accent) 16%, rgba(255,255,255,0.14)),
+                    inset 0 6px 12px color-mix(in srgb, var(--mofo-bubble-highlight) 82%, rgba(255,255,255,0.72)),
+                    0 7px 14px rgba(0,0,0,0.08);
+                box-sizing: border-box;
+                z-index: 2147483646;
+                cursor: grab;
+                opacity: 0;
+                pointer-events: auto;
+                touch-action: none;
+                user-select: none;
+                transition: transform 0.24s cubic-bezier(0.2, 0.8, 0.2, 1), opacity 0.2s ease, filter 0.2s ease;
+            }
+            .mofo-update-bubble::before {
+                content: '';
+                position: absolute;
+                top: 22%;
+                left: 30%;
+                width: 8px;
+                height: 8px;
+                border-radius: 50%;
+                background: color-mix(in srgb, var(--mofo-bubble-highlight) 92%, white);
+                filter: blur(1px);
+                box-shadow: 0 0 5px rgba(255,255,255,0.5);
+                pointer-events: none;
+            }
+            .mofo-update-bubble::after {
+                content: '';
+                position: absolute;
+                top: 38%;
+                left: 20%;
+                width: 3px;
+                height: 3px;
+                border-radius: 50%;
+                background: color-mix(in srgb, var(--mofo-bubble-highlight) 80%, white);
+                filter: blur(0.5px);
+                pointer-events: none;
+            }
+            .mofo-update-bubble.show {
+                transform: translate(-50%, -50%) scale(1);
+                opacity: 1;
+                animation: mofoBubbleFloat 3s ease-in-out infinite;
+            }
+            .mofo-update-bubble:hover {
+                transform: translate(-50%, -50%) scale(1.025);
+                filter: brightness(1.02);
+            }
+            .mofo-update-bubble:active { transform: translate(-50%, -50%) scale(0.98); }
+            .mofo-update-bubble.is-dragging,
+            .mofo-update-bubble.is-dragging:hover,
+            .mofo-update-bubble.is-dragging:active {
+                cursor: grabbing;
+                animation: none;
+                transform: translate(-50%, -50%) scale(1.025);
+                transition: opacity 0.2s ease, filter 0.2s ease;
+            }
+            .mofo-bubble-rank-mini {
+                position: relative;
+                z-index: 1;
+                width: 100%;
+                min-width: 0;
+                padding: 0 6px;
+                background: transparent;
+                border: 0;
+                box-shadow: none;
+                box-sizing: border-box;
+            }
+            .mofo-bubble-rank-row {
+                display: flex;
+                justify-content: center;
+                align-items: center;
+                min-width: 0;
+            }
+            .mofo-bubble-rank-name {
+                font-size: 8px;
+                line-height: 1.18;
+                color: var(--mofo-bubble-text);
+                white-space: normal;
+                overflow: hidden;
+                text-align: center;
+                font-weight: 700;
+                letter-spacing: 0;
+                text-shadow: 0 1px 2px color-mix(in srgb, var(--mofo-bubble-highlight) 70%, transparent);
+                max-width: 100%;
+                display: -webkit-box;
+                -webkit-line-clamp: 2;
+                -webkit-box-orient: vertical;
+                overflow-wrap: anywhere;
+            }
+            @media (max-width: 640px), (pointer: coarse) {
+                .mofo-update-bubble {
+                    width: 36px;
+                    height: 36px;
+                }
+                .mofo-bubble-rank-mini {
+                    padding: 0 5px;
+                }
+                .mofo-bubble-rank-name {
+                    font-size: 7px;
+                    line-height: 1.18;
+                    letter-spacing: 0;
+                }
+                .mofo-update-bubble::before {
+                    width: 6px;
+                    height: 6px;
+                }
+                .mofo-update-bubble::after {
+                    width: 3px;
+                    height: 3px;
+                }
+            }
+            #mofo-global-preview-overlay {
+                position: fixed;
+                inset: 0;
+                background: rgba(0,0,0,0.4);
+                z-index: 2147483647;
+                opacity: 0;
+                transition: opacity 0.2s ease;
+                backdrop-filter: blur(3px);
+                -webkit-backdrop-filter: blur(3px);
+            }
+            #mofo-global-preview-pop {
+                position: fixed;
+                left: 50%;
+                top: 50%;
+                transform: translate(-50%, -50%);
+                max-width: min(92vw, 920px);
+                max-height: 85vh;
+                overflow: hidden;
+                display: flex;
+                flex-direction: column;
+                align-items: stretch;
+                overscroll-behavior: contain;
+                box-sizing: border-box;
+                animation: mofoPopIn 0.26s cubic-bezier(0.2, 0.8, 0.2, 1);
+            }
+            #mofo-global-preview-pop .mofo-history-nav {
+                flex: 0 0 auto;
+                min-height: 44px;
+                display: grid;
+                grid-template-columns: minmax(76px, 1fr) auto minmax(76px, 1fr);
+                align-items: center;
+                gap: 8px;
+                margin: 8px 0 0;
+                padding: 5px;
+                border: 1px solid rgba(255,255,255,0.48);
+                border-radius: 8px;
+                background: color-mix(in srgb, var(--SmartThemeBlurTintColor, #f7f8fa) 88%, transparent);
+                box-shadow: 0 6px 18px rgba(0,0,0,0.12);
+                backdrop-filter: blur(14px);
+                -webkit-backdrop-filter: blur(14px);
+                color: var(--SmartThemeBodyColor, #273244);
+                box-sizing: border-box;
+            }
+            #mofo-global-preview-pop .mofo-history-nav[hidden] {
+                display: none !important;
+            }
+            #mofo-global-preview-pop .mofo-history-button {
+                min-width: 0;
+                min-height: 34px;
+                margin: 0;
+                padding: 5px 9px;
+                border: 1px solid color-mix(in srgb, var(--SmartThemeBodyColor, #273244) 20%, transparent);
+                border-radius: 6px;
+                background: color-mix(in srgb, var(--SmartThemeBlurTintColor, #fff) 82%, transparent);
+                color: inherit;
+                font: inherit;
+                font-size: 12px;
+                font-weight: 700;
+                line-height: 1.2;
+                letter-spacing: 0;
+                cursor: pointer;
+                white-space: nowrap;
+                box-sizing: border-box;
+            }
+            #mofo-global-preview-pop .mofo-history-button:disabled {
+                opacity: 0.35;
+                cursor: default;
+            }
+            #mofo-global-preview-pop .mofo-history-count {
+                min-width: 72px;
+                font-size: 11px;
+                line-height: 1.25;
+                font-weight: 700;
+                letter-spacing: 0;
+                text-align: center;
+                white-space: nowrap;
+            }
+            #mofo-global-preview-pop .mofo-history-content {
+                min-width: 0;
+                min-height: 0;
+                max-width: 100%;
+                overflow: auto;
+                touch-action: pan-x pan-y;
+                overscroll-behavior: contain;
+                scrollbar-width: none;
+                -ms-overflow-style: none;
+                box-sizing: border-box;
+            }
+            #mofo-global-preview-pop .mofo-history-content::-webkit-scrollbar {
+                width: 0;
+                height: 0;
+                display: none;
+            }
+            @media (max-width: 640px), (pointer: coarse) {
+                #mofo-global-preview-pop .mofo-history-nav {
+                    min-height: 48px;
+                    grid-template-columns: minmax(68px, 1fr) auto minmax(68px, 1fr);
+                    gap: 5px;
+                    margin-top: 6px;
+                    padding: 4px;
+                }
+                #mofo-global-preview-pop .mofo-history-button {
+                    min-height: 40px;
+                    padding: 4px 7px;
+                    font-size: 12px;
+                }
+                #mofo-global-preview-pop .mofo-history-count {
+                    min-width: 62px;
+                    font-size: 10px;
+                }
+                #mofo-global-preview-pop .forum-mofo {
+                    width: min(340px, calc(100vw - 28px)) !important;
+                    max-width: calc(100vw - 28px) !important;
+                }
+                #mofo-global-preview-pop .forum-mofo-card {
+                    border-radius: 9px !important;
+                    padding: 14px 13px !important;
+                    margin-bottom: 10px !important;
+                }
+                #mofo-global-preview-pop .forum-mofo-author-row { gap: 9px !important; }
+                #mofo-global-preview-pop .forum-mofo-avatar {
+                    width: 28px !important;
+                    height: 28px !important;
+                    flex-basis: 28px !important;
+                    font-size: 10.5px !important;
+                }
+                #mofo-global-preview-pop .forum-mofo-author { font-size: 12px !important; }
+                #mofo-global-preview-pop .forum-mofo-meta { font-size: 10px !important; }
+                #mofo-global-preview-pop .forum-mofo-title {
+                    margin: 12px 0 10px !important;
+                    font-size: 15px !important;
+                    line-height: 1.42 !important;
+                }
+                #mofo-global-preview-pop .forum-mofo-content,
+                #mofo-global-preview-pop .forum-mofo-comment-text {
+                    font-size: 11.5px !important;
+                    line-height: 1.65 !important;
+                }
+                #mofo-global-preview-pop .forum-mofo-content p { margin-bottom: 10px !important; }
+                #mofo-global-preview-pop .forum-mofo-actions {
+                    gap: 14px !important;
+                    margin-top: 14px !important;
+                    padding-top: 10px !important;
+                    font-size: 10px !important;
+                }
+                #mofo-global-preview-pop .forum-mofo-comments-title {
+                    padding-bottom: 10px !important;
+                    margin-bottom: 14px !important;
+                    font-size: 12px !important;
+                }
+                #mofo-global-preview-pop .forum-mofo-comment {
+                    gap: 9px !important;
+                    margin-bottom: 18px !important;
+                }
+                #mofo-global-preview-pop .forum-mofo-comment-name { font-size: 11.5px !important; }
+                #mofo-global-preview-pop .forum-mofo-comment-text { margin: 5px 0 !important; }
+                #mofo-global-preview-pop .forum-mofo-comment-meta {
+                    gap: 10px !important;
+                    font-size: 9.5px !important;
+                }
+                #mofo-global-preview-pop .forum-mofo-nested {
+                    margin-top: 8px !important;
+                    padding: 8px 10px !important;
+                    font-size: 10.5px !important;
+                    line-height: 1.55 !important;
+                }
+                #mofo-global-preview-pop .forum-mofo-more { font-size: 9.5px !important; }
+                #mofo-global-preview-pop .forum-mofo-empty { font-size: 10.5px !important; }
+            }
+            @keyframes mofoBubbleFloat {
+                0%, 100% { transform: translate(-50%, -50%) scale(1); }
+                50% { transform: translate(-50%, calc(-50% - 12px)) scale(1); }
+            }
+            @keyframes mofoPopIn { 0% { transform: translate(-50%, -50%) scale(0.94); opacity: 0; } 100% { transform: translate(-50%, -50%) scale(1); opacity: 1; } }
+        `;
+    }
+
+    function openMofoPreview(mofoData, previewItem) {
+        const mofoId = previewItem.id;
+        const hostDoc = (() => {
+            let hostWindow = window;
+            try {
+                let probe = window;
+                while (probe.parent && probe.parent !== probe) {
+                    const next = probe.parent;
+                    if (!next.document?.body) break;
+                    probe = next;
+                }
+                hostWindow = probe;
+            } catch (e) {}
+            try {
+                return hostWindow.document || document;
+            } catch (e) {
+                return document;
+            }
+        })();
+        const hostWin = hostDoc.defaultView || window;
+
+        const escapeHtml = (text) => String(text ?? '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
+        const sanitizePreviewHtml = (html) => String(html || '')
+            .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '')
+            .replace(/<iframe\b[^>]*>[\s\S]*?<\/iframe>/gi, '')
+            .replace(/\son[a-z]+\s*=\s*(".*?"|'.*?'|[^\s>]+)/gi, '')
+            .replace(/\s(href|src)\s*=\s*(['"])\s*javascript:[\s\S]*?\2/gi, ' $1="#"');
+
+        ensureMofoGlobalStyles(hostDoc);
+        const bubbleHistoryEnabled = previewItem.bubbleHistoryEnabled !== false;
+        const history = bubbleHistoryEnabled ? getMofoBubbleHistory(mofoData, mofoId) : [];
+        if (history.length === 0) {
+            history.push({
+                messageIndex: Number.isInteger(previewItem.lastMessageIndex) ? previewItem.lastMessageIndex : null,
+                payload: String(previewItem.lastPayload || ''),
+                state: previewItem.state || {}
+            });
+        }
+        let activeHistoryIndex = history.length - 1;
+
+        const htmlTemplate = String(
+            previewItem.bubbleHtmlTemplate
+            || previewItem.htmlTemplate
+            || previewItem.templateHtml
+            || previewItem['html模板']
+            || ''
+        ).trim();
+        const renderPreviewState = (state = {}) => {
+            let innerHtml = '';
+            if (htmlTemplate && typeof mofoData.renderTemplate === 'function') {
+                innerHtml = sanitizePreviewHtml(
+                    mofoData.renderTemplate(htmlTemplate, getMofoRuntimeTemplateState(state))
+                );
+            }
+            if (innerHtml.trim()) return innerHtml;
+
+            const rows = Object.entries(state || {}).map(([k, v]) => `
+                <div style="display:flex; justify-content:space-between; gap:8px; margin-bottom:6px; padding:8px; background:#f5f8ff; border-radius:8px;">
+                    <span style="color:#3c5277; font-size:12px;">${escapeHtml(k)}</span>
+                    <strong style="color:#1f2f46; font-size:12px;">${escapeHtml(typeof v === 'object' ? JSON.stringify(v) : String(v ?? ''))}</strong>
+                </div>
+            `).join('');
+            return `<div class="mofo-preview-card" style="padding:12px; background:#fff; border-radius:12px;">
+                <div style="font-size:14px; font-weight:bold; margin-bottom:10px;">${escapeHtml(previewItem.name)}</div>
+                ${rows || '<div class="mofo-runtime-empty" style="text-align:center; color:#999; padding:20px;">暂无数据</div>'}
+            </div>`;
+        };
+
+        // 模板样式只作用于内容区，不影响统一的楼层翻页控件。
+        const scopeClass = 'mofo-global-scope-' + Date.now();
+        const cssText = scopeMofoCss(previewItem.cssText || '', `.${scopeClass}`);
+
+        // --- 创建遮罩层与卡片 ---
+        const oldOverlay = hostDoc.getElementById('mofo-global-preview-overlay');
+        oldOverlay?.remove();
+        const overlay = hostDoc.createElement('div');
+        overlay.id = 'mofo-global-preview-overlay';
+
+        const pop = hostDoc.createElement('div');
+        pop.id = 'mofo-global-preview-pop';
+        pop.className = 'mofo-global-preview-shell';
+
+        const styleElement = hostDoc.createElement('style');
+        styleElement.textContent = cssText;
+
+        const historyNav = hostDoc.createElement('div');
+        historyNav.className = 'mofo-history-nav';
+        historyNav.innerHTML = `
+            <button type="button" class="mofo-history-button mofo-history-prev" aria-label="查看上一楼">‹ 上一楼</button>
+            <span class="mofo-history-count" aria-live="polite"></span>
+            <button type="button" class="mofo-history-button mofo-history-next" aria-label="查看下一楼">下一楼 ›</button>
+        `;
+
+        const historyContent = hostDoc.createElement('div');
+        historyContent.className = `mofo-history-content ${scopeClass}`;
+
+        pop.appendChild(styleElement);
+        pop.appendChild(historyContent);
+        pop.appendChild(historyNav);
+        overlay.appendChild(pop);
+        (hostDoc.documentElement || hostDoc.body).appendChild(overlay);
+
+        const previousButton = historyNav.querySelector('.mofo-history-prev');
+        const nextButton = historyNav.querySelector('.mofo-history-next');
+        const historyCount = historyNav.querySelector('.mofo-history-count');
+
+        const positionPop = () => {
+            if (!pop.isConnected) return;
+            const vv = hostWin.visualViewport;
+            const viewWidth = vv?.width || hostWin.innerWidth || window.innerWidth;
+            const viewHeight = vv?.height || hostWin.innerHeight || window.innerHeight;
+            const offsetLeft = vv?.offsetLeft || 0;
+            const offsetTop = vv?.offsetTop || 0;
+            pop.style.left = `${offsetLeft + (viewWidth / 2)}px`;
+            pop.style.top = `${offsetTop + (viewHeight / 2)}px`;
+            pop.style.maxWidth = `${Math.min(920, Math.max(240, viewWidth - 28))}px`;
+            const availableHeight = Math.max(240, Math.min(viewHeight - 28, viewHeight * 0.85));
+            pop.style.maxHeight = `${availableHeight}px`;
+            const navHeight = historyNav.hidden ? 0 : (historyNav.offsetHeight + 8);
+            historyContent.style.maxHeight = `${Math.max(180, availableHeight - navHeight)}px`;
+        };
+
+        const renderActiveHistory = () => {
+            const entry = history[activeHistoryIndex] || history[history.length - 1];
+            historyContent.innerHTML = renderPreviewState(entry?.state || {});
+            historyContent.scrollTop = 0;
+            historyContent.scrollLeft = 0;
+            previousButton.disabled = activeHistoryIndex <= 0;
+            nextButton.disabled = activeHistoryIndex >= history.length - 1;
+            historyNav.hidden = !bubbleHistoryEnabled || history.length <= 1;
+            historyCount.textContent = Number.isInteger(entry?.messageIndex)
+                ? `第${entry.messageIndex}楼`
+                : `第${activeHistoryIndex + 1}楼`;
+            positionPop();
+        };
+
+        const previewController = new AbortController();
+        hostWin.addEventListener('resize', positionPop, { passive: true, signal: previewController.signal });
+        if (hostWin.visualViewport) {
+            hostWin.visualViewport.addEventListener('resize', positionPop, { passive: true, signal: previewController.signal });
+            hostWin.visualViewport.addEventListener('scroll', positionPop, { passive: true, signal: previewController.signal });
+        }
+        previousButton.addEventListener('click', () => {
+            if (activeHistoryIndex <= 0) return;
+            activeHistoryIndex -= 1;
+            renderActiveHistory();
+        }, { signal: previewController.signal });
+        nextButton.addEventListener('click', () => {
+            if (activeHistoryIndex >= history.length - 1) return;
+            activeHistoryIndex += 1;
+            renderActiveHistory();
+        }, { signal: previewController.signal });
+        renderActiveHistory();
+
+        // 淡入
+        setTimeout(() => { overlay.style.opacity = '1'; }, 10);
+
+        let overlayClosed = false;
+        const closeOverlay = () => {
+            if (overlayClosed) return;
+            overlayClosed = true;
+            previewController.abort();
+            overlay.style.opacity = '0';
+            setTimeout(() => overlay.remove(), 200);
+        };
+
+        // 点击空白处关闭
+        const closeByOutside = (e) => {
+            const target = e?.target;
+            if (!target) return;
+            if (pop.contains(target)) return;
+            closeOverlay();
+        };
+        overlay.addEventListener('pointerdown', closeByOutside, true);
+        overlay.addEventListener('mousedown', closeByOutside, true);
+        overlay.addEventListener('touchstart', closeByOutside, { passive: true, capture: true });
+        hostDoc.addEventListener('pointerdown', closeByOutside, { capture: true, signal: previewController.signal });
+        hostDoc.addEventListener('mousedown', closeByOutside, { capture: true, signal: previewController.signal });
+        hostDoc.addEventListener('touchstart', closeByOutside, { passive: true, capture: true, signal: previewController.signal });
+    }
+
     window.VirtualPhone.showMofoUpdateBubble = async function (mofoId, options = {}) {
         const isCurrent = typeof options.isCurrent === 'function' ? options.isCurrent : () => true;
         try {
@@ -3144,333 +3850,7 @@ if (window.GGP_Loaded) {
                 .replace(/>/g, '&gt;')
                 .replace(/"/g, '&quot;')
                 .replace(/'/g, '&#39;');
-            const sanitizePreviewHtml = (html) => String(html || '')
-                .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '')
-                .replace(/<iframe\b[^>]*>[\s\S]*?<\/iframe>/gi, '')
-                .replace(/\son[a-z]+\s*=\s*(".*?"|'.*?'|[^\s>]+)/gi, '')
-                .replace(/\s(href|src)\s*=\s*(['"])\s*javascript:[\s\S]*?\2/gi, ' $1="#"');
-
-            // 1. 注入气泡和弹窗的基础 CSS (只注入一次)
-            {
-                let style = hostDoc.getElementById('mofo-global-bubble-style');
-                if (!style) {
-                    style = hostDoc.createElement('style');
-                    style.id = 'mofo-global-bubble-style';
-                    (hostDoc.head || hostDoc.documentElement).appendChild(style);
-                }
-                style.textContent = `
-                    #mofo-global-bubble-root {
-                        position: fixed;
-                        inset: 0;
-                        z-index: 2147483646;
-                        pointer-events: none;
-                        isolation: isolate;
-                        --mofo-bubble-accent: var(--SmartThemeShadowColor, var(--SmartThemeQuoteColor, #a1aebb));
-                        --mofo-bubble-text: var(--SmartThemeBodyColor, #3f3737);
-                        --mofo-bubble-highlight: var(--SmartThemeBlurTintColor, rgba(255,255,255,0.82));
-                    }
-                    .mofo-update-bubble {
-                        position: fixed;
-                        width: 44px;
-                        height: 44px;
-                        padding: 0;
-                        transform: translate(-50%, -50%) scale(0.9);
-                        border-radius: 50%;
-                        display: flex;
-                        align-items: center;
-                        justify-content: center;
-                        background:
-                            radial-gradient(150% 150% at 30% 30%, color-mix(in srgb, var(--mofo-bubble-highlight) 32%, transparent), rgba(255,255,255,0.02)),
-                            color-mix(in srgb, var(--mofo-bubble-accent) 10%, transparent);
-                        box-shadow:
-                            inset 6px 0 12px color-mix(in srgb, var(--mofo-bubble-accent) 30%, rgba(255,255,255,0.2)),
-                            inset -6px 0 12px color-mix(in srgb, var(--mofo-bubble-accent) 18%, rgba(255,255,255,0.18)),
-                            inset 0 -6px 12px color-mix(in srgb, var(--mofo-bubble-accent) 16%, rgba(255,255,255,0.14)),
-                            inset 0 6px 12px color-mix(in srgb, var(--mofo-bubble-highlight) 82%, rgba(255,255,255,0.72)),
-                            0 7px 14px rgba(0,0,0,0.08);
-                        box-sizing: border-box;
-                        z-index: 2147483646;
-                        cursor: grab;
-                        opacity: 0;
-                        pointer-events: auto;
-                        touch-action: none;
-                        user-select: none;
-                        transition: transform 0.24s cubic-bezier(0.2, 0.8, 0.2, 1), opacity 0.2s ease, filter 0.2s ease;
-                    }
-                    .mofo-update-bubble::before {
-                        content: '';
-                        position: absolute;
-                        top: 22%;
-                        left: 30%;
-                        width: 8px;
-                        height: 8px;
-                        border-radius: 50%;
-                        background: color-mix(in srgb, var(--mofo-bubble-highlight) 92%, white);
-                        filter: blur(1px);
-                        box-shadow: 0 0 5px rgba(255,255,255,0.5);
-                        pointer-events: none;
-                    }
-                    .mofo-update-bubble::after {
-                        content: '';
-                        position: absolute;
-                        top: 38%;
-                        left: 20%;
-                        width: 3px;
-                        height: 3px;
-                        border-radius: 50%;
-                        background: color-mix(in srgb, var(--mofo-bubble-highlight) 80%, white);
-                        filter: blur(0.5px);
-                        pointer-events: none;
-                    }
-                    .mofo-update-bubble.show {
-                        transform: translate(-50%, -50%) scale(1);
-                        opacity: 1;
-                        animation: mofoBubbleFloat 3s ease-in-out infinite;
-                    }
-                    .mofo-update-bubble:hover {
-                        transform: translate(-50%, -50%) scale(1.025);
-                        filter: brightness(1.02);
-                    }
-                    .mofo-update-bubble:active { transform: translate(-50%, -50%) scale(0.98); }
-                    .mofo-update-bubble.is-dragging,
-                    .mofo-update-bubble.is-dragging:hover,
-                    .mofo-update-bubble.is-dragging:active {
-                        cursor: grabbing;
-                        animation: none;
-                        transform: translate(-50%, -50%) scale(1.025);
-                        transition: opacity 0.2s ease, filter 0.2s ease;
-                    }
-                    .mofo-bubble-rank-mini {
-                        position: relative;
-                        z-index: 1;
-                        width: 100%;
-                        min-width: 0;
-                        padding: 0 6px;
-                        background: transparent;
-                        border: 0;
-                        box-shadow: none;
-                        box-sizing: border-box;
-                    }
-                    .mofo-bubble-rank-row {
-                        display: flex;
-                        justify-content: center;
-                        align-items: center;
-                        min-width: 0;
-                    }
-                    .mofo-bubble-rank-name {
-                        font-size: 8px;
-                        line-height: 1.18;
-                        color: var(--mofo-bubble-text);
-                        white-space: normal;
-                        overflow: hidden;
-                        text-align: center;
-                        font-weight: 700;
-                        letter-spacing: 0;
-                        text-shadow: 0 1px 2px color-mix(in srgb, var(--mofo-bubble-highlight) 70%, transparent);
-                        max-width: 100%;
-                        display: -webkit-box;
-                        -webkit-line-clamp: 2;
-                        -webkit-box-orient: vertical;
-                        overflow-wrap: anywhere;
-                    }
-                    @media (max-width: 640px), (pointer: coarse) {
-                        .mofo-update-bubble {
-                            width: 36px;
-                            height: 36px;
-                        }
-                        .mofo-bubble-rank-mini {
-                            padding: 0 5px;
-                        }
-                        .mofo-bubble-rank-name {
-                            font-size: 7px;
-                            line-height: 1.18;
-                            letter-spacing: 0;
-                        }
-                        .mofo-update-bubble::before {
-                            width: 6px;
-                            height: 6px;
-                        }
-                        .mofo-update-bubble::after {
-                            width: 3px;
-                            height: 3px;
-                        }
-                    }
-                    #mofo-global-preview-overlay {
-                        position: fixed;
-                        inset: 0;
-                        background: rgba(0,0,0,0.4);
-                        z-index: 2147483647;
-                        opacity: 0;
-                        transition: opacity 0.2s ease;
-                        backdrop-filter: blur(3px);
-                        -webkit-backdrop-filter: blur(3px);
-                    }
-                    #mofo-global-preview-pop {
-                        position: fixed;
-                        left: 50%;
-                        top: 50%;
-                        transform: translate(-50%, -50%);
-                        max-width: min(92vw, 920px);
-                        max-height: 85vh;
-                        overflow: hidden;
-                        display: flex;
-                        flex-direction: column;
-                        align-items: stretch;
-                        overscroll-behavior: contain;
-                        box-sizing: border-box;
-                        animation: mofoPopIn 0.26s cubic-bezier(0.2, 0.8, 0.2, 1);
-                    }
-                    #mofo-global-preview-pop .mofo-history-nav {
-                        flex: 0 0 auto;
-                        min-height: 44px;
-                        display: grid;
-                        grid-template-columns: minmax(76px, 1fr) auto minmax(76px, 1fr);
-                        align-items: center;
-                        gap: 8px;
-                        margin: 8px 0 0;
-                        padding: 5px;
-                        border: 1px solid rgba(255,255,255,0.48);
-                        border-radius: 8px;
-                        background: color-mix(in srgb, var(--SmartThemeBlurTintColor, #f7f8fa) 88%, transparent);
-                        box-shadow: 0 6px 18px rgba(0,0,0,0.12);
-                        backdrop-filter: blur(14px);
-                        -webkit-backdrop-filter: blur(14px);
-                        color: var(--SmartThemeBodyColor, #273244);
-                        box-sizing: border-box;
-                    }
-                    #mofo-global-preview-pop .mofo-history-nav[hidden] {
-                        display: none !important;
-                    }
-                    #mofo-global-preview-pop .mofo-history-button {
-                        min-width: 0;
-                        min-height: 34px;
-                        margin: 0;
-                        padding: 5px 9px;
-                        border: 1px solid color-mix(in srgb, var(--SmartThemeBodyColor, #273244) 20%, transparent);
-                        border-radius: 6px;
-                        background: color-mix(in srgb, var(--SmartThemeBlurTintColor, #fff) 82%, transparent);
-                        color: inherit;
-                        font: inherit;
-                        font-size: 12px;
-                        font-weight: 700;
-                        line-height: 1.2;
-                        letter-spacing: 0;
-                        cursor: pointer;
-                        white-space: nowrap;
-                        box-sizing: border-box;
-                    }
-                    #mofo-global-preview-pop .mofo-history-button:disabled {
-                        opacity: 0.35;
-                        cursor: default;
-                    }
-                    #mofo-global-preview-pop .mofo-history-count {
-                        min-width: 72px;
-                        font-size: 11px;
-                        line-height: 1.25;
-                        font-weight: 700;
-                        letter-spacing: 0;
-                        text-align: center;
-                        white-space: nowrap;
-                    }
-                    #mofo-global-preview-pop .mofo-history-content {
-                        min-width: 0;
-                        min-height: 0;
-                        max-width: 100%;
-                        overflow: auto;
-                        touch-action: pan-x pan-y;
-                        overscroll-behavior: contain;
-                        scrollbar-width: none;
-                        -ms-overflow-style: none;
-                        box-sizing: border-box;
-                    }
-                    #mofo-global-preview-pop .mofo-history-content::-webkit-scrollbar {
-                        width: 0;
-                        height: 0;
-                        display: none;
-                    }
-                    @media (max-width: 640px), (pointer: coarse) {
-                        #mofo-global-preview-pop .mofo-history-nav {
-                            min-height: 48px;
-                            grid-template-columns: minmax(68px, 1fr) auto minmax(68px, 1fr);
-                            gap: 5px;
-                            margin-top: 6px;
-                            padding: 4px;
-                        }
-                        #mofo-global-preview-pop .mofo-history-button {
-                            min-height: 40px;
-                            padding: 4px 7px;
-                            font-size: 12px;
-                        }
-                        #mofo-global-preview-pop .mofo-history-count {
-                            min-width: 62px;
-                            font-size: 10px;
-                        }
-                        #mofo-global-preview-pop .forum-mofo {
-                            width: min(340px, calc(100vw - 28px)) !important;
-                            max-width: calc(100vw - 28px) !important;
-                        }
-                        #mofo-global-preview-pop .forum-mofo-card {
-                            border-radius: 9px !important;
-                            padding: 14px 13px !important;
-                            margin-bottom: 10px !important;
-                        }
-                        #mofo-global-preview-pop .forum-mofo-author-row { gap: 9px !important; }
-                        #mofo-global-preview-pop .forum-mofo-avatar {
-                            width: 28px !important;
-                            height: 28px !important;
-                            flex-basis: 28px !important;
-                            font-size: 10.5px !important;
-                        }
-                        #mofo-global-preview-pop .forum-mofo-author { font-size: 12px !important; }
-                        #mofo-global-preview-pop .forum-mofo-meta { font-size: 10px !important; }
-                        #mofo-global-preview-pop .forum-mofo-title {
-                            margin: 12px 0 10px !important;
-                            font-size: 15px !important;
-                            line-height: 1.42 !important;
-                        }
-                        #mofo-global-preview-pop .forum-mofo-content,
-                        #mofo-global-preview-pop .forum-mofo-comment-text {
-                            font-size: 11.5px !important;
-                            line-height: 1.65 !important;
-                        }
-                        #mofo-global-preview-pop .forum-mofo-content p { margin-bottom: 10px !important; }
-                        #mofo-global-preview-pop .forum-mofo-actions {
-                            gap: 14px !important;
-                            margin-top: 14px !important;
-                            padding-top: 10px !important;
-                            font-size: 10px !important;
-                        }
-                        #mofo-global-preview-pop .forum-mofo-comments-title {
-                            padding-bottom: 10px !important;
-                            margin-bottom: 14px !important;
-                            font-size: 12px !important;
-                        }
-                        #mofo-global-preview-pop .forum-mofo-comment {
-                            gap: 9px !important;
-                            margin-bottom: 18px !important;
-                        }
-                        #mofo-global-preview-pop .forum-mofo-comment-name { font-size: 11.5px !important; }
-                        #mofo-global-preview-pop .forum-mofo-comment-text { margin: 5px 0 !important; }
-                        #mofo-global-preview-pop .forum-mofo-comment-meta {
-                            gap: 10px !important;
-                            font-size: 9.5px !important;
-                        }
-                        #mofo-global-preview-pop .forum-mofo-nested {
-                            margin-top: 8px !important;
-                            padding: 8px 10px !important;
-                            font-size: 10.5px !important;
-                            line-height: 1.55 !important;
-                        }
-                        #mofo-global-preview-pop .forum-mofo-more { font-size: 9.5px !important; }
-                        #mofo-global-preview-pop .forum-mofo-empty { font-size: 10.5px !important; }
-                    }
-                    @keyframes mofoBubbleFloat {
-                        0%, 100% { transform: translate(-50%, -50%) scale(1); }
-                        50% { transform: translate(-50%, calc(-50% - 12px)) scale(1); }
-                    }
-                    @keyframes mofoPopIn { 0% { transform: translate(-50%, -50%) scale(0.94); opacity: 0; } 100% { transform: translate(-50%, -50%) scale(1); opacity: 1; } }
-                `;
-            }
+            ensureMofoGlobalStyles(hostDoc);
 
             let bubbleRoot = hostDoc.getElementById('mofo-global-bubble-root');
             if (!bubbleRoot) {
@@ -3771,156 +4151,7 @@ if (window.GGP_Loaded) {
                     return;
                 }
                 const previewItem = mofoData?.getItemById?.(mofoId) || item;
-                const bubbleHistoryEnabled = previewItem.bubbleHistoryEnabled !== false;
-                const history = bubbleHistoryEnabled ? getMofoBubbleHistory(mofoData, mofoId) : [];
-                if (history.length === 0) {
-                    history.push({
-                        messageIndex: Number.isInteger(previewItem.lastMessageIndex) ? previewItem.lastMessageIndex : null,
-                        payload: String(previewItem.lastPayload || ''),
-                        state: previewItem.state || {}
-                    });
-                }
-                let activeHistoryIndex = history.length - 1;
-
-                const htmlTemplate = String(
-                    previewItem.bubbleHtmlTemplate
-                    || previewItem.htmlTemplate
-                    || previewItem.templateHtml
-                    || previewItem['html模板']
-                    || ''
-                ).trim();
-                const renderPreviewState = (state = {}) => {
-                    let innerHtml = '';
-                    if (htmlTemplate && typeof mofoData.renderTemplate === 'function') {
-                        innerHtml = sanitizePreviewHtml(
-                            mofoData.renderTemplate(htmlTemplate, getMofoRuntimeTemplateState(state))
-                        );
-                    }
-                    if (innerHtml.trim()) return innerHtml;
-
-                    const rows = Object.entries(state || {}).map(([k, v]) => `
-                        <div style="display:flex; justify-content:space-between; gap:8px; margin-bottom:6px; padding:8px; background:#f5f8ff; border-radius:8px;">
-                            <span style="color:#3c5277; font-size:12px;">${escapeHtml(k)}</span>
-                            <strong style="color:#1f2f46; font-size:12px;">${escapeHtml(typeof v === 'object' ? JSON.stringify(v) : String(v ?? ''))}</strong>
-                        </div>
-                    `).join('');
-                    return `<div class="mofo-preview-card" style="padding:12px; background:#fff; border-radius:12px;">
-                        <div style="font-size:14px; font-weight:bold; margin-bottom:10px;">${escapeHtml(previewItem.name)}</div>
-                        ${rows || '<div class="mofo-runtime-empty" style="text-align:center; color:#999; padding:20px;">暂无数据</div>'}
-                    </div>`;
-                };
-
-                // 模板样式只作用于内容区，不影响统一的楼层翻页控件。
-                const scopeClass = 'mofo-global-scope-' + Date.now();
-                const cssText = scopeMofoCss(previewItem.cssText || '', `.${scopeClass}`);
-
-                // --- 创建遮罩层与卡片 ---
-                const oldOverlay = hostDoc.getElementById('mofo-global-preview-overlay');
-                oldOverlay?.remove();
-                const overlay = hostDoc.createElement('div');
-                overlay.id = 'mofo-global-preview-overlay';
-
-                const pop = hostDoc.createElement('div');
-                pop.id = 'mofo-global-preview-pop';
-                pop.className = 'mofo-global-preview-shell';
-
-                const styleElement = hostDoc.createElement('style');
-                styleElement.textContent = cssText;
-
-                const historyNav = hostDoc.createElement('div');
-                historyNav.className = 'mofo-history-nav';
-                historyNav.innerHTML = `
-                    <button type="button" class="mofo-history-button mofo-history-prev" aria-label="查看上一楼">‹ 上一楼</button>
-                    <span class="mofo-history-count" aria-live="polite"></span>
-                    <button type="button" class="mofo-history-button mofo-history-next" aria-label="查看下一楼">下一楼 ›</button>
-                `;
-
-                const historyContent = hostDoc.createElement('div');
-                historyContent.className = `mofo-history-content ${scopeClass}`;
-
-                pop.appendChild(styleElement);
-                pop.appendChild(historyContent);
-                pop.appendChild(historyNav);
-                overlay.appendChild(pop);
-                (hostDoc.documentElement || hostDoc.body).appendChild(overlay);
-
-                const previousButton = historyNav.querySelector('.mofo-history-prev');
-                const nextButton = historyNav.querySelector('.mofo-history-next');
-                const historyCount = historyNav.querySelector('.mofo-history-count');
-
-                const positionPop = () => {
-                    if (!pop.isConnected) return;
-                    const vv = hostWin.visualViewport;
-                    const viewWidth = vv?.width || hostWin.innerWidth || window.innerWidth;
-                    const viewHeight = vv?.height || hostWin.innerHeight || window.innerHeight;
-                    const offsetLeft = vv?.offsetLeft || 0;
-                    const offsetTop = vv?.offsetTop || 0;
-                    pop.style.left = `${offsetLeft + (viewWidth / 2)}px`;
-                    pop.style.top = `${offsetTop + (viewHeight / 2)}px`;
-                    pop.style.maxWidth = `${Math.min(920, Math.max(240, viewWidth - 28))}px`;
-                    const availableHeight = Math.max(240, Math.min(viewHeight - 28, viewHeight * 0.85));
-                    pop.style.maxHeight = `${availableHeight}px`;
-                    const navHeight = historyNav.hidden ? 0 : (historyNav.offsetHeight + 8);
-                    historyContent.style.maxHeight = `${Math.max(180, availableHeight - navHeight)}px`;
-                };
-
-                const renderActiveHistory = () => {
-                    const entry = history[activeHistoryIndex] || history[history.length - 1];
-                    historyContent.innerHTML = renderPreviewState(entry?.state || {});
-                    historyContent.scrollTop = 0;
-                    historyContent.scrollLeft = 0;
-                    previousButton.disabled = activeHistoryIndex <= 0;
-                    nextButton.disabled = activeHistoryIndex >= history.length - 1;
-                    historyNav.hidden = !bubbleHistoryEnabled || history.length <= 1;
-                    historyCount.textContent = Number.isInteger(entry?.messageIndex)
-                        ? `第${entry.messageIndex}楼`
-                        : `第${activeHistoryIndex + 1}楼`;
-                    positionPop();
-                };
-
-                const previewController = new AbortController();
-                hostWin.addEventListener('resize', positionPop, { passive: true, signal: previewController.signal });
-                if (hostWin.visualViewport) {
-                    hostWin.visualViewport.addEventListener('resize', positionPop, { passive: true, signal: previewController.signal });
-                    hostWin.visualViewport.addEventListener('scroll', positionPop, { passive: true, signal: previewController.signal });
-                }
-                previousButton.addEventListener('click', () => {
-                    if (activeHistoryIndex <= 0) return;
-                    activeHistoryIndex -= 1;
-                    renderActiveHistory();
-                }, { signal: previewController.signal });
-                nextButton.addEventListener('click', () => {
-                    if (activeHistoryIndex >= history.length - 1) return;
-                    activeHistoryIndex += 1;
-                    renderActiveHistory();
-                }, { signal: previewController.signal });
-                renderActiveHistory();
-
-                // 淡入
-                setTimeout(() => { overlay.style.opacity = '1'; }, 10);
-
-                let overlayClosed = false;
-                const closeOverlay = () => {
-                    if (overlayClosed) return;
-                    overlayClosed = true;
-                    previewController.abort();
-                    overlay.style.opacity = '0';
-                    setTimeout(() => overlay.remove(), 200);
-                };
-
-                // 点击空白处关闭
-                const closeByOutside = (e) => {
-                    const target = e?.target;
-                    if (!target) return;
-                    if (pop.contains(target)) return;
-                    closeOverlay();
-                };
-                overlay.addEventListener('pointerdown', closeByOutside, true);
-                overlay.addEventListener('mousedown', closeByOutside, true);
-                overlay.addEventListener('touchstart', closeByOutside, { passive: true, capture: true });
-                hostDoc.addEventListener('pointerdown', closeByOutside, { capture: true, signal: previewController.signal });
-                hostDoc.addEventListener('mousedown', closeByOutside, { capture: true, signal: previewController.signal });
-                hostDoc.addEventListener('touchstart', closeByOutside, { passive: true, capture: true, signal: previewController.signal });
+                openMofoPreview(mofoData, previewItem);
             };
         } catch (e) {
             console.error('魔坊气泡生成失败:', e);
@@ -4808,23 +5039,8 @@ if (window.GGP_Loaded) {
                         return { ok: true, html: safeHtml };
                     };
                     const scopeMofoCssText = (cssText = '', scopeSelector = '.mofo-runtime-view') => {
-                        const source = String(cssText || '').replace(/<\/style/gi, '<\\/style');
-                        if (!source.trim()) return '';
-                        return source.replace(/(^|[{}])(\s*[^@{}][^{}]*?)\{/g, (_all, boundary, selectorGroup) => {
-                            const scopedSelectors = String(selectorGroup || '')
-                                .split(',')
-                                .map((part) => {
-                                    const selector = String(part || '').trim();
-                                    if (!selector) return '';
-                                    if (/^(from|to|\d+%)$/i.test(selector)) return selector;
-                                    if (/^(html|body|:root)$/i.test(selector)) return scopeSelector;
-                                    if (selector.startsWith(scopeSelector)) return selector;
-                                    return `${scopeSelector} ${selector}`;
-                                })
-                                .filter(Boolean);
-                            if (scopedSelectors.length === 0) return _all;
-                            return `${boundary}${scopedSelectors.join(', ')}{`;
-                        });
+                        // 与气泡入口共用作用域处理，避免换行后的 @media 被误当成选择器。
+                        return scopeMofoCss(cssText, scopeSelector);
                     };
 
                     const buildWechatListHtml = () => {
@@ -5109,6 +5325,12 @@ if (window.GGP_Loaded) {
                         if (!itemInput) return;
                         const syncedItem = await syncMofoItemFromCurrentChat(itemInput);
                         const item = JSON.parse(JSON.stringify(syncedItem || itemInput));
+
+                        // 气泡模式的面板入口直接复用气泡预览，统一模板、容器和历史翻页。
+                        if (item.inlineRenderEnabled !== true) {
+                            openMofoPreview(mofoData, item);
+                            return;
+                        }
 
                         const hostDoc = (() => {
                             let hostWindow = window;
@@ -6112,6 +6334,7 @@ if (window.GGP_Loaded) {
         applyPhonePanelDesktopPosition();
         schedulePhonePanelViewportUpdate();
         startPhonePanelViewportWatchdog(1200);
+        phoneShell?.updateStatusBarTime?.();
 
         // 自动唤起来电/转线上时也必须补上外部点击关闭监听
         panel.removeEventListener('click', handlePanelClick);
@@ -6540,23 +6763,16 @@ if (window.GGP_Loaded) {
                 void storage.set(interopKey, interopEnabled);
             }
 
-            if (interopEnabled) {
-                WECHAT_INITIAL_ENABLED_OFFLINE_KEYS.forEach((key) => {
-                    const userSetKey = `${key}${WECHAT_OFFLINE_INJECTION_USER_SET_SUFFIX}`;
-                    if (!isEnabled(storage.get(userSetKey))) {
-                        void storage.set(key, true);
-                    } else if (!hasStoredValue(storage.get(key))) {
-                        // 已有用户偏好标记但值意外缺失时，仍使用默认开启值。
-                        void storage.set(key, true);
-                    }
-                });
-            } else {
-                WECHAT_INITIAL_ENABLED_OFFLINE_KEYS.forEach((key) => {
-                    if (!hasStoredValue(storage.get(key))) {
-                        void storage.set(key, true);
-                    }
-                });
-            }
+            WECHAT_INITIAL_ENABLED_OFFLINE_KEYS.forEach((key) => {
+                const preferenceKey = `${key}${WECHAT_OFFLINE_INTEROP_PREFERENCE_SUFFIX}`;
+                const storedPreference = storage.get(preferenceKey);
+                const hasPreference = hasStoredValue(storedPreference);
+                const preferredValue = hasPreference
+                    ? isEnabled(storedPreference)
+                    : (hasStoredValue(storage.get(key)) ? isEnabled(storage.get(key)) : true);
+                if (!hasPreference) void storage.set(preferenceKey, preferredValue);
+                void storage.set(key, interopEnabled ? preferredValue : false);
+            });
         } catch (error) {
             console.warn('[Wechat] 初始化互动模式默认设置失败:', error);
         }
@@ -7787,6 +8003,8 @@ if (window.GGP_Loaded) {
 
             // 🔥 兼容：AI 直接照抄模板变量时，避免 date 字段残留占位符干扰解析
             content = content.replace(/\{\{STORY_DATE\}\}/gi, '');
+            const fileTokens = tokenizeWechatFiles(content);
+            content = fileTokens.text;
             const wangxiangTaskTokens = tokenizeWangxiangTaskTags(content, {
                 tokenPrefix: 'ST_PHONE_OFFLINE_WANGXIANG_TASK',
                 idPrefix: 'wechat-invitation',
@@ -7811,7 +8029,7 @@ if (window.GGP_Loaded) {
 
             const pushCurrentMessage = (message) => {
                 const token = String(message?.content || '').trim();
-                const taskSpecial = wangxiangTaskTokens.tokenMap.get(token);
+                const taskSpecial = fileTokens.tokenMap.get(token) || wangxiangTaskTokens.tokenMap.get(token);
                 if (taskSpecial) {
                     currentMessages.push({
                         ...message,
@@ -7859,7 +8077,7 @@ if (window.GGP_Loaded) {
                             if (recipientGroup) {
                                 knownGroupMembers = Array.isArray(recipientGroup.members) ? [...recipientGroup.members] : [];
                             }
-                            messagesToSave = messagesToSave.map(msg => ({ ...msg, sender: 'me' }));
+                            messagesToSave = messagesToSave.map(msg => ({ ...msg, sender: 'me', preserveContentPrefix: true }));
                         } else {
                             console.warn('⚠️ [微信] 跳过非用户接收人的线下微信消息:', {
                                 contact: currentContact,
@@ -7968,12 +8186,12 @@ if (window.GGP_Loaded) {
                 }
 
                 // 🔥🔥🔥 群聊格式：[21:30] 发送者: 消息内容 / 发送者: 消息内容
-                // 🔥 严格限制发送者名称，防止把正文里带冒号的句子（如时间10:30）误判为发送者
-                const senderMessageRegex = currentChatType === 'group'
-                    ? /^\[([0-9A-Za-z:：]+)\]\s*([^:：]{1,40})[：:]\s*(.+)$/
-                    : /^\[([0-9A-Za-z:：]+)\]\s*([^\s:：，。,\.!?！？\[\]【】()（）]{1,20})[：:]\s*(.+)$/;
-                const senderMatch = senderMessageRegex.exec(trimmedLine);
-                const groupSimpleSenderMatch = !senderMatch && currentChatType === 'group'
+                // 单聊格式没有发送者前缀，避免把“今日14:00...”中的冒号误判为姓名分隔符。
+                const parseGroupSenderPrefix = currentChatType === 'group' && !isWechatSenderCurrentUser(currentContact);
+                const senderMatch = parseGroupSenderPrefix
+                    ? /^\[([0-9A-Za-z:：]+)\]\s*([^:：]{1,40})[：:]\s*(.+)$/.exec(trimmedLine)
+                    : null;
+                const groupSimpleSenderMatch = !senderMatch && parseGroupSenderPrefix
                     ? /^([^:：]{1,40})[：:]\s*(.+)$/.exec(trimmedLine)
                     : null;
 
@@ -8069,6 +8287,10 @@ if (window.GGP_Loaded) {
     // 🔧 辅助函数：解析消息类型
     function parseMessageType(msgObj) {
         const content = msgObj.content;
+        const paymentAction = parseWechatPaymentAction(content);
+        if (paymentAction) { Object.assign(msgObj, paymentAction); return; }
+        const file = parseWechatFile(content);
+        if (file) { Object.assign(msgObj, file); return; }
 
         // [拨打微信语音] / [拨打微信群语音] / [发起群视频通话]（兼容全角方括号【】）
         const wechatCallMatch = String(content || '').match(/[［\[]\s*(?:拨打|发起)\s*(?:微信)?(群)?(语音|视频)(?:通话)?\s*[］\]]|【\s*(?:拨打|发起)\s*(?:微信)?(群)?(语音|视频)(?:通话)?\s*】/);
@@ -8309,7 +8531,7 @@ if (window.GGP_Loaded) {
         const conversationId = getCurrentTavernConversationIdentity(context);
 
         // 导入 WechatData（使用单例模式，确保消息被存储）
-        import('./apps/wechat/wechat-data.js?v=20261022-integration164').then(module => {
+        import('./apps/wechat/wechat-data.js?v=20261204-integration171').then(async module => {
             let wechatData;
 
             if (getCurrentTavernConversationIdentity() !== conversationId) {
@@ -8452,7 +8674,9 @@ if (window.GGP_Loaded) {
             // 🔥 累计时间偏移（分钟），用于批量消息的时间递增
             let accumulatedMinutes = 0;
             let hasIncomingCall = false;
+            let resolvedOfflineCall = null;
             let incomingCallType = 'voice';
+            let outgoingCallPending = false;
             let queuedAiLines = [];
 
             // 🔥 先获取全局最新时间作为基准（跨所有会话）
@@ -8490,6 +8714,14 @@ if (window.GGP_Loaded) {
                 : [];
             const cleanUserReplyEnabled = isWechatOfflineUserReplyCleanEnabled();
 
+            let paymentView = null;
+            if (data.messages.some(message => message.type === 'payment_action')) {
+                const { ChatView } = await import('./apps/wechat/chat-view.js?v=20261120-offline-payments');
+                if (getCurrentTavernConversationIdentity() !== conversationId) return;
+                paymentView = Object.create(ChatView.prototype);
+                paymentView.app = { wechatData, currentChat: chat };
+            }
+
             data.messages.forEach((msg, index) => {
                 if (hasIncomingCall) {
                     const queuedLine = String(msg.content || '').trim();
@@ -8502,6 +8734,7 @@ if (window.GGP_Loaded) {
                 if (msg.type === 'incoming_call') {
                     hasIncomingCall = true;
                     incomingCallType = msg.callType === 'video' ? 'video' : 'voice';
+                    outgoingCallPending = isWechatSenderCurrentUser(msg.sender);
                     return;
                 }
 
@@ -8539,7 +8772,7 @@ if (window.GGP_Loaded) {
                 // 🔥 同步更新全局时间，确保跨会话也能递增
                 if (timeManager && timeManager.setTime) {
                     try {
-                        timeManager.setTime(finalTime, data.date || baseDate, data.weekday || null);
+                        timeManager.setTime(finalTime, msg.callEndDate || data.date || baseDate, data.weekday || null);
                         checkCalendarScheduleReminders(timeManager.getCurrentStoryTime?.());
                     } catch (e) {
                         // 忽略错误
@@ -8585,9 +8818,10 @@ if (window.GGP_Loaded) {
                 }
 
                 // 线下转线上用户发言清洗开关：
-                // 开启时丢弃 AI 伪造的用户发言；关闭时允许用户发言写入“我”。
+                // 仅过滤 assistant 代写的用户发言；用户本人输入的内容不受此开关影响。
                 if (msgSenderIsCurrentUser) {
-                    if (cleanUserReplyEnabled && !data.isHistoryReplay) {
+                    if (cleanUserReplyEnabled && data.sourceRole !== 'user' && !data.isHistoryReplay
+                        && !msg.offlineCallDecision && !msg.offlineCallUserReply) {
                         console.warn('⚠️ [微信] 线下转线上已清洗用户发言:', {
                             contact: data.contact,
                             sender: rawMsgSender,
@@ -8600,29 +8834,54 @@ if (window.GGP_Loaded) {
                     senderAvatar = userInfo.avatar || '';
                 }
 
-                // 清理发送者前缀
-                if (cleanContent.startsWith(messageSender + ':')) {
-                    cleanContent = cleanContent.substring(messageSender.length + 1).trim();
-                } else if (cleanContent.startsWith(messageSender + '：')) {
-                    cleanContent = cleanContent.substring(messageSender.length + 1).trim();
-                } else if (rawMsgSender && cleanContent.startsWith(rawMsgSender + ':')) {
-                    cleanContent = cleanContent.substring(rawMsgSender.length + 1).trim();
-                } else if (rawMsgSender && cleanContent.startsWith(rawMsgSender + '：')) {
-                    cleanContent = cleanContent.substring(rawMsgSender.length + 1).trim();
-                } else if (cleanContent.startsWith(data.contact + ':')) {
-                    cleanContent = cleanContent.substring(data.contact.length + 1).trim();
-                } else if (cleanContent.startsWith(data.contact + '：')) {
-                    cleanContent = cleanContent.substring(data.contact.length + 1).trim();
+                if (msg.type === 'payment_action') {
+                    if (msgSenderIsCurrentUser || !paymentView) return;
+                    const before = new Map(wechatData.getMessages(chat.id)
+                        .filter(message => message.type === 'transfer' || message.type === 'redpacket')
+                        .map(message => [message.id, captureWechatPaymentState(message)]));
+                    const updated = paymentView._applyWechatPaymentAction(chat.id, msg, messageSender, {
+                        fromMainChatTag: true, tavernMessageIndex: data.tavernMessageIndex, batchId: data.batchId,
+                        date: data.date || baseDate, time: finalTime
+                    });
+                    if (updated) {
+                        const receipt = [...wechatData.getMessages(chat.id)].reverse().find(message =>
+                            message.paymentTargetId === String(updated.id) && message.batchId === data.batchId
+                            && message.tavernMessageIndex === data.tavernMessageIndex);
+                        if (receipt) wechatData.updateMessageById(chat.id, receipt.id, {
+                            paymentStateBefore: before.get(updated.id), paymentStateAfter: captureWechatPaymentState(updated)
+                        });
+                        newMessagesAdded++;
+                    }
+                    return;
+                }
+
+                // 清理发送者前缀：用户署名块的正文已经确定归属，不能再剥离正文中的姓名和冒号。
+                if (!msg.preserveContentPrefix) {
+                    if (cleanContent.startsWith(messageSender + ':')) {
+                        cleanContent = cleanContent.substring(messageSender.length + 1).trim();
+                    } else if (cleanContent.startsWith(messageSender + '：')) {
+                        cleanContent = cleanContent.substring(messageSender.length + 1).trim();
+                    } else if (rawMsgSender && cleanContent.startsWith(rawMsgSender + ':')) {
+                        cleanContent = cleanContent.substring(rawMsgSender.length + 1).trim();
+                    } else if (rawMsgSender && cleanContent.startsWith(rawMsgSender + '：')) {
+                        cleanContent = cleanContent.substring(rawMsgSender.length + 1).trim();
+                    } else if (cleanContent.startsWith(data.contact + ':')) {
+                        cleanContent = cleanContent.substring(data.contact.length + 1).trim();
+                    } else if (cleanContent.startsWith(data.contact + '：')) {
+                        cleanContent = cleanContent.substring(data.contact.length + 1).trim();
+                    }
                 }
 
                 // 🔥 存储消息到数据层（带上 batchId 和历史标记）
                 const sourceOrder = Number.isFinite(Number(msg.sourceOrder)) ? Number(msg.sourceOrder) : index;
-                const added = wechatData.addMessage(chat.id, {
+                const messageData = {
                     from: messageSender,
                     content: cleanContent,
                     time: finalTime,
-                    date: data.date || baseDate,
+                    date: msg.callEndDate || data.date || baseDate,
                     type: msg.type || 'text',
+                    fileTitle: msg.fileTitle,
+                    fileText: msg.fileText,
                     mediaType: msg.mediaType,
                     imagePrompt: msg.imagePrompt,
                     usePersonalReference: msg.usePersonalReference,
@@ -8634,6 +8893,17 @@ if (window.GGP_Loaded) {
                     avatar: senderAvatar,
                     duration: msg.duration,
                     voiceText: msg.voiceText,
+                    status: msg.status,
+                    transcript: msg.transcript,
+                    offlineCallDecision: msg.offlineCallDecision,
+                    callDirection: msg.callDirection,
+                    isGroupCall: msg.isGroupCall,
+                    offlineCallCompleted: msg.offlineCallCompleted,
+                    offlineCallFinalized: msg.offlineCallFinalized,
+                    callStartTime: msg.callStartTime, callStartDate: msg.callStartDate,
+                    callHandoffTime: msg.callHandoffTime, callHandoffDate: msg.callHandoffDate,
+                    initialElapsedSeconds: msg.initialElapsedSeconds,
+                    endedBy: msg.endedBy, endedByName: msg.endedByName, elapsedSeconds: msg.elapsedSeconds,
                     innerThought: msg.innerThought,
                     tavernMessageIndex: data.tavernMessageIndex,
                     batchId: data.batchId,                 // 🔥 传入批次ID
@@ -8647,9 +8917,35 @@ if (window.GGP_Loaded) {
                     quote: msg.quote,
                     wangxiangTaskData: msg.wangxiangTaskData,
                     taskInvitationStatus: msg.taskInvitationStatus
-                });
+                };
+                const isUserPayment = messageSender === 'me' && ['transfer', 'redpacket'].includes(messageData.type);
+                const paymentResult = isUserPayment ? wechatData.addStoryOutgoingPayment(chat.id, messageData) : null;
+                const added = isUserPayment ? paymentResult.success && !paymentResult.duplicate
+                    : wechatData.addMessage(chat.id, messageData);
+                if (isUserPayment && !paymentResult.success && !data.isHistoryReplay) {
+                    if (paymentResult.reason === 'insufficient_balance') {
+                        phoneShell?.showNotification?.('余额不足', '正文中的转账或红包未发送，请先补足零钱余额', '⚠️');
+                    } else if (paymentResult.reason === 'wallet_uninitialized') {
+                        phoneShell?.showNotification?.('钱包尚未初始化', '请先在微信零钱中完成资产评估，再同步发送款项', '⚠️');
+                    }
+                }
                 if (added) {
                     newMessagesAdded++;
+                    if (msg.offlineCallDecision && msg.status === 'answered' && !msg.offlineCallCompleted) {
+                        const record = wechatData.getMessages(chat.id).find(message =>
+                            message.offlineCallDecision && message.status === 'answered'
+                            && message.tavernMessageIndex === data.tavernMessageIndex
+                            && message.batchId === data.batchId
+                            && message.mainChatOrder === ((Number.isFinite(data.sourceIndex) ? data.sourceIndex : 0) * 100000) + sourceOrder);
+                        resolvedOfflineCall = {
+                            userLines: msg.offlineCallUserLines, recordId: record?.id,
+                            recordSource: record ? { tavernMessageIndex: record.tavernMessageIndex, batchId: record.batchId,
+                                mainChatOrder: record.mainChatOrder, callType: record.callType } : undefined,
+                            initialElapsedSeconds: msg.initialElapsedSeconds,
+                            storyCallStart: msg.callStartTime && msg.callStartDate ? { time: msg.callStartTime, date: msg.callStartDate } : null,
+                            aiLines: msg.offlineCallAiLines, transcript: msg.transcript, callType: msg.callType
+                        };
+                    }
                     if (msg.type === 'honey_invite' && !data.isHistoryReplay) {
                         const latestMessages = wechatData.getMessages(chat.id) || [];
                         const latestMsg = latestMessages[latestMessages.length - 1] || {};
@@ -8666,8 +8962,16 @@ if (window.GGP_Loaded) {
 
             });
 
-            if (hasIncomingCall) {
-                triggerWechatIncomingCall(chat.id, displayContactName, incomingCallType, queuedAiLines);
+            if (resolvedOfflineCall && !data.isHistoryReplay) {
+                triggerWechatIncomingCall(chat.id, displayContactName, resolvedOfflineCall.callType, resolvedOfflineCall.aiLines, {
+                    ...resolvedOfflineCall, conversationId
+                });
+                return;
+            }
+
+            if (hasIncomingCall && !data.isHistoryReplay) {
+                triggerWechatIncomingCall(chat.id, displayContactName, incomingCallType, queuedAiLines,
+                    outgoingCallPending ? { outgoingPending: true, conversationId } : null);
                 return;
             }
 
@@ -8909,7 +9213,7 @@ if (window.GGP_Loaded) {
             app.badge = (app.badge || 0) + increment;
             if (homeScreen && currentApp === null) {
                 homeScreen.apps = currentApps;
-                homeScreen.render();
+                homeScreen.updateAppBadges();
             }
             // 🔥 核心修复：更新全局徽章时必须持久化到 storage，防止刷新后死灰复燃
             saveData();
@@ -8990,8 +9294,9 @@ if (window.GGP_Loaded) {
         'embed',
         '.st-phone-payment-receipt'
     ].join(',');
-    const PHONE_RAW_PROTOCOL_BOUNDARY_REGEX = /(?:(?:<|＜|&lt;)\s*\/?\s*(?:wechat|music|phone|weibo|短信|任务进度|线上支付)(?=[\s/>＞]|&gt;)[^>＞]*?(?:>|＞|&gt;))|\[\s*手机来电通话\s*\]|PHONE_CHAT_MODE/i;
-    const PHONE_PROTOCOL_SUFFIX_TEXT_REGEX = /(?:<|＜)\s*\/?\s*(?:wechat|music|phone|weibo|短信|任务进度|线上支付)(?=[\s/>＞])[^>＞]*(?:>|＞)|\[\s*手机来电通话\s*\]|PHONE_CHAT_MODE/i;
+    // <phone> 和来电标记的显示由酒馆导入正则控制，不参与插件的隐藏或尾部裁剪。
+    const PHONE_RAW_PROTOCOL_BOUNDARY_REGEX = /(?:(?:<|＜|&lt;)\s*\/?\s*(?:wechat|music|weibo|短信|任务进度|线上支付)(?=[\s/>＞]|&gt;)[^>＞]*?(?:>|＞|&gt;))|PHONE_CHAT_MODE/i;
+    const PHONE_PROTOCOL_SUFFIX_TEXT_REGEX = /(?:<|＜)\s*\/?\s*(?:wechat|music|weibo|短信|任务进度|线上支付)(?=[\s/>＞])[^>＞]*(?:>|＞)|PHONE_CHAT_MODE/i;
     function shouldPreservePhoneMessageDom(root) {
         return !!root?.querySelector?.(PHONE_STATEFUL_MESSAGE_SELECTOR);
     }
@@ -9208,7 +9513,7 @@ if (window.GGP_Loaded) {
     function hidePhoneTags() {
         // 1. 注入 CSS (保证底线隐藏，防止闪烁)
         if (!document.getElementById('st-phone-hide-style')) {
-            $('<style id="st-phone-hide-style">phone, wechat, music, weibo, 短信, 任务进度 { display: none !important; }</style>').appendTo('head');
+            $('<style id="st-phone-hide-style">wechat, music, weibo, 短信, 任务进度 { display: none !important; }</style>').appendTo('head');
         }
 
         const receiptStyleId = phoneFloatingEntry?.getStyle?.() || PHONE_FLOATING_ENTRY_DEFAULT_STYLE;
@@ -9250,7 +9555,7 @@ if (window.GGP_Loaded) {
             const preserveMessageDom = shouldPreservePhoneMessageDom(root);
 
             // 隐藏那些被解析为真实 DOM 元素的孤立标签
-            $(root).find('phone, wechat, music, weibo, 短信, 任务进度, 线上支付').hide();
+            $(root).find('wechat, music, weibo, 短信, 任务进度, 线上支付').hide();
 
             // 酒馆前端通常依赖 iframe、脚本或已绑定事件的表单控件。重写整个 .mes_text.innerHTML
             // 会销毁这些运行时对象，表现为“编辑后恢复，下一条消息渲染时再次失效”。
@@ -9268,7 +9573,7 @@ if (window.GGP_Loaded) {
                 changed = true;
             }
 
-            const tags = ['music', 'phone', 'weibo', '短信', '任务进度'];
+            const tags = ['music', 'weibo', '短信', '任务进度'];
             tags.forEach(tag => {
                 const rx = new RegExp(`(?:<p>|<br>\\s*)*(?:<pre><code[^>]*>)?(?:<|&lt;)\\s*${tag}\\s*(?:>|&gt;)[\\s\\S]*?(?:<|&lt;)\\s*\\/\\s*${tag}\\s*(?:>|&gt;)(?:<\\/code><\\/pre>)?(?:<\\/p>)?`, 'gi');
                 const replaced = html.replace(rx, '');
@@ -9294,16 +9599,9 @@ if (window.GGP_Loaded) {
                 changed = true;
             }
 
-            // 单独处理来电标签
-            const phoneCallRx = /\[手机来电通话\][^\n<]*/gi;
-            if (phoneCallRx.test(html)) {
-                html = html.replace(phoneCallRx, '');
-                changed = true;
-            }
-
             // 策略 B: 只处理独立行开始的尾部协议块，避免正文里提到标签名时误删后文。
             // 微信额外要求标准注释头，残缺的字面量 <wechat> 不参与兜底截断。
-            const fallbackRegex = /(?:^|<p>|<br>\s*)(?:<pre><code[^>]*>)?(?:<|&lt;)(?:music|phone|weibo|任务进度|线上支付)(?:>|&gt;)[\s\S]*$/i;
+            const fallbackRegex = /(?:^|<p>|<br>\s*)(?:<pre><code[^>]*>)?(?:<|&lt;)(?:music|weibo|任务进度|线上支付)(?:>|&gt;)[\s\S]*$/i;
             const fallbackReplaced = html.replace(fallbackRegex, '');
             if (fallbackReplaced !== html) {
                 html = fallbackReplaced;
@@ -9333,6 +9631,7 @@ if (window.GGP_Loaded) {
     //  新增：处理用户主动在正文发送的 <回复xxx> 标签 (兼顾转义、换行与终极防 F5 刷新复读)
     function processUserReplyTags(text, tavernIndex, batchId, options = {}) {
         if (!text) return;
+        if (options.sourceRole === 'assistant' && isWechatOfflineUserReplyCleanEnabled()) return;
 
         // 兼容酒馆原生 < > 和被转义的 &lt; &gt;，只还原 <回复> 标签边界，避免正文 HTML 污染微信窗口
         const replySource = decodePhoneTagBoundaryEntities(text, ['回复']);
@@ -9354,7 +9653,7 @@ if (window.GGP_Loaded) {
             const sourceConversationId = getCurrentTavernConversationIdentity();
 
             // 导入 WeChat 数据模块处理
-            import('./apps/wechat/wechat-data.js?v=20261022-integration164').then(async module => {
+            import('./apps/wechat/wechat-data.js?v=20261204-integration171').then(async module => {
                 let wechatData;
                 if (getCurrentTavernConversationIdentity() !== sourceConversationId) {
                     console.warn('⚠️ 微信回复写入前会话已切换，丢弃旧会话回调');
@@ -9631,7 +9930,7 @@ if (window.GGP_Loaded) {
         if (!/"moments"\s*:/.test(sourceText)) return null;
 
         try {
-            const module = await import('./apps/wechat/wechat-data.js?v=20261022-integration164');
+            const module = await import('./apps/wechat/wechat-data.js?v=20261204-integration171');
             if (!window.VirtualPhone) window.VirtualPhone = {};
 
             const context = getContext();
@@ -9678,7 +9977,7 @@ if (window.GGP_Loaded) {
         if (payments.length === 0) return [];
 
         const sourceConversationId = getCurrentTavernConversationIdentity();
-        const module = await import('./apps/wechat/wechat-data.js?v=20261022-integration164');
+        const module = await import('./apps/wechat/wechat-data.js?v=20261204-integration171');
         if (getCurrentTavernConversationIdentity() !== sourceConversationId) {
             console.warn('⚠️ [线上支付] 扣款前会话已切换，丢弃旧会话回调');
             return [];
@@ -9760,7 +10059,7 @@ if (window.GGP_Loaded) {
         return results;
     }
 
-    function processWechatLikeTagsInSourceOrder(text, tavernIndex, batchId, isHistoryReplay = false, exactReplayForMessage = false) {
+    function processWechatLikeTagsInSourceOrder(text, tavernIndex, batchId, isHistoryReplay = false, exactReplayForMessage = false, sourceRole = 'assistant') {
         const sourceText = maskPhoneParserReasoningBlocks(text);
         if (!sourceText) return;
 
@@ -9776,7 +10075,9 @@ if (window.GGP_Loaded) {
             });
         }
 
-        const wechatTagDataList = parseLightweightWechatTag(sourceText);
+        const wechatTagDataList = resolveOfflineWechatCallDecisions(parseLightweightWechatTag(sourceText), {
+            enabled: true, isUserSender: isWechatSenderCurrentUser
+        });
         const singleChatNames = new Set(wechatTagDataList
             .filter(data => data?.type === 'wechat_message' && String(data?.chatType || '').toLowerCase() !== 'group')
             .map(data => normalizeWechatChatIdentityKey(data?.contact))
@@ -9796,10 +10097,11 @@ if (window.GGP_Loaded) {
             .sort((a, b) => a.index - b.index)
             .forEach((task) => {
                 if (task.kind === 'reply') {
-                    processUserReplyTags(task.raw, tavernIndex, batchId, { sourceIndex: task.index });
+                    processUserReplyTags(task.raw, tavernIndex, batchId, { sourceIndex: task.index, sourceRole });
                     return;
                 }
                 if (task.kind === 'wechat' && task.data) {
+                    task.data.sourceRole = sourceRole;
                     task.data.isHistoryReplay = isHistoryReplay || exactReplayForMessage;
                     task.data.tavernMessageIndex = tavernIndex;
                     task.data.batchId = batchId;
@@ -9809,7 +10111,7 @@ if (window.GGP_Loaded) {
     }
 
     async function ensureWangxiangApp() {
-        const module = await import(`./apps/wangxiang/wangxiang-app.js?v=${ST_PHONE_VERSION}&r=${ST_PHONE_APP_SWIPE_REVISION}`);
+        const module = await import(`./apps/wangxiang/wangxiang-app.js?v=${ST_PHONE_VERSION}&r=${ST_PHONE_WANGXIANG_MODULE_REVISION}`);
         if (!window.VirtualPhone.wangxiangApp) {
             window.VirtualPhone.wangxiangApp = new module.WangxiangApp(phoneShell, storage);
         }
@@ -9961,7 +10263,7 @@ if (window.GGP_Loaded) {
                 const listenUserMessages = isPhoneUserMessageListenerEnabled();
                 const explicitSmsTag = hasExplicitSmsTag(text);
                 if (isPhoneFeatureEnabled() && !isHistoryReplay && (listenUserMessages || hasExplicitUserReplyTag(text) || hasExplicitWechatTag(text))) {
-                    processWechatLikeTagsInSourceOrder(text, index, currentBatchId, true, false);
+                    processWechatLikeTagsInSourceOrder(text, index, currentBatchId, true, false, 'user');
                 }
                 if (isPhoneFeatureEnabled() && !isHistoryReplay && explicitSmsTag) {
                     processUserSmsTags(text, index, currentBatchId);
@@ -10015,6 +10317,16 @@ if (window.GGP_Loaded) {
                         markUnread: true
                     });
                     processWechatLikeTagsInSourceOrder(text, index, currentBatchId, isHistoryReplay, exactReplayForMessage);
+                    processWechatFriendRequestTags(text, {
+                        tavernMessageIndex: index,
+                        swipeId: swipeIndex,
+                        batchId: currentBatchId
+                    });
+                    processWechatGroupInvitationTags(text, {
+                        tavernMessageIndex: index,
+                        swipeId: swipeIndex,
+                        batchId: currentBatchId
+                    }).catch(error => console.warn('[微信群聊邀请] 处理失败:', error));
                     processWechatOfflinePaymentTags(text, {
                         tavernMessageIndex: index,
                         batchId: currentBatchId,
@@ -10228,7 +10540,7 @@ if (window.GGP_Loaded) {
                     const diaryGeneration = autoDiaryState._autoDiaryGeneration;
                     autoDiaryState._autoDiaryProbeCount += 1;
                     // 懒加载 DiaryData 检查楼层差
-                    import('./apps/diary/diary-data.js?v=20261022-integration164').then(module => {
+                    import('./apps/diary/diary-data.js?v=20261110-batch-notifications').then(module => {
                         const diaryData = window.VirtualPhone.diaryApp?.diaryData
                             || new module.DiaryData(storage);
                         const diaryConfig = diaryData.getAutoSettings();
@@ -10286,7 +10598,8 @@ if (window.GGP_Loaded) {
     }
 
     // 📞 处理微信来电全局唤醒
-    async function triggerWechatIncomingCall(chatId, callerName, callType = 'voice', queuedLines = []) {
+    async function triggerWechatIncomingCall(chatId, callerName, callType = 'voice', queuedLines = [], offlineDecision = null) {
+        if (offlineDecision && getCurrentTavernConversationIdentity() !== offlineDecision.conversationId) return;
         console.log('📞 [微信来电] 触发全局唤醒:', callerName, callType, chatId);
 
         // 强制展开手机抽屉
@@ -10355,6 +10668,23 @@ if (window.GGP_Loaded) {
                 avatar: '👤'
             };
 
+            if (offlineDecision) {
+                if (getCurrentTavernConversationIdentity() !== offlineDecision.conversationId) return;
+                if (offlineDecision.outgoingPending) {
+                    if (callType === 'video') wechatApp.chatView?.startVideoCall();
+                    else wechatApp.chatView?.startVoiceCall();
+                    return;
+                }
+                if (!wechatApp.wechatData.getMessages(chatId).some(message => message.id === offlineDecision.recordId)) return;
+                const options = { initialUserLines: offlineDecision.userLines, initialTranscript: offlineDecision.transcript,
+                    offlineRecordId: offlineDecision.recordId, offlineRecordSource: offlineDecision.recordSource,
+                    initialElapsedSeconds: offlineDecision.initialElapsedSeconds, storyCallStart: offlineDecision.storyCallStart, callType };
+                const greeting = Array.isArray(options.initialTranscript) ? '' : safeQueuedLines.join('\n');
+                if (callType === 'video') wechatApp.chatView?.showVideoCallInterface(targetChat, greeting, options);
+                else wechatApp.chatView?.showVoiceCallInterface(targetChat, greeting, options);
+                return;
+            }
+
             if (callType === 'video') {
                 if (typeof wechatApp.chatView?.showIncomingVideoCall === 'function') {
                     wechatApp.chatView.showIncomingVideoCall(targetChat, safeQueuedLines);
@@ -10404,6 +10734,12 @@ if (window.GGP_Loaded) {
     }
 
     function onChatChanged() {
+        activeWechatRequestItem = null;
+        acceptedWechatGroupInvitationIds.clear();
+        wechatFriendRequestPopupQueue.length = 0;
+        wechatFriendRequestPopupActive = false;
+        seenWechatFriendRequestFingerprints.clear();
+        document.getElementById('st-phone-wechat-friend-request-modal')?.remove();
         // 🔄 切换会话时清空自动微博队列，避免旧会话任务串入新会话
         resetAutoWeiboQueue('chat_changed');
         resetAutoDiaryQueue('chat_changed');
@@ -10523,12 +10859,13 @@ if (window.GGP_Loaded) {
             homeScreen.render();
         }
 
+        phoneShell?.updateStatusBarTime?.();
+
         // 切换会话后重新处理标签隐藏
         setTimeout(hidePhoneTags, 500);
     }
 
-    // 🔥 hidePhoneTags 已移除，改用酒馆正则隐藏
-    // 正则：((?:<wechat>|^)[\s\S]*?<\/wechat>)
+    // <phone> 和来电标记由酒馆正则隐藏；其他协议仍由 hidePhoneTags 兼容处理。
 
     function getContext() {
         return (typeof SillyTavern !== 'undefined' && SillyTavern.getContext)
@@ -10746,7 +11083,7 @@ if (window.GGP_Loaded) {
         const style = existing || document.createElement('style');
         style.id = styleId;
         style.setAttribute('data-owner', 'yuzuki-phone');
-        style.textContent = `
+        const cssText = `
             #phone-panel-content,
             #phone-panel-content .phone-screen,
             #phone-panel-content .phone-body-panel,
@@ -10756,7 +11093,7 @@ if (window.GGP_Loaded) {
                 --settings-muted-text-color: ${safeColor} !important;
             }
 
-            #phone-panel-content .phone-screen:not(:has(.honey-app)):not(:has(.games-app)):not(:has(.music-app)) :is(
+            #phone-panel-content .phone-screen:not(:has(.wechat-app)):not(:has(.honey-app)):not(:has(.games-app)):not(:has(.music-app)) :is(
                 .app-name, .home-social-name, .home-mini-name,
                 .home-card-title, .home-card-desc, .home-settings-title, .home-settings-chevron,
                 .home-time, .time-large, .date, .home-time-date, .home-time-weekday,
@@ -10783,8 +11120,8 @@ if (window.GGP_Loaded) {
                 text-shadow: none !important;
             }
         `;
-        if (existing) existing.remove();
-        document.head.appendChild(style);
+        if (style.textContent !== cssText) style.textContent = cssText;
+        if (!existing) document.head.appendChild(style);
     }
 
     function applyGlobalTextColor(color = null) {
@@ -10804,12 +11141,14 @@ if (window.GGP_Loaded) {
         // 只读取全局文字颜色（默认黑色）
         const globalTextColor = storage.get('phone-global-text') || '#000000';
         const phoneFrameColor = storage.get('phone-frame-color') || '#1a1a1a';
+        const receiptBackgroundColor = String(storage.get('phone-receipt-background') || '#fbfcff').trim();
         const phoneShellScale = storage.get('phone-shell-scale') || 100;
         const phoneFontScale = storage.get('phone-font-scale') || PHONE_FONT_SCALE_DEFAULT;
 
         // 设置CSS变量
         applyGlobalTextColor(globalTextColor);
         document.documentElement.style.setProperty('--phone-frame-color', phoneFrameColor);
+        document.documentElement.style.setProperty('--phone-receipt-background', /^#[0-9a-f]{6}$/i.test(receiptBackgroundColor) ? receiptBackgroundColor : '#fbfcff');
         applyPhoneShellScale(phoneShellScale);
         applyGlobalFontScale(phoneFontScale);
 
@@ -10819,10 +11158,14 @@ if (window.GGP_Loaded) {
         const styleId = 'st-phone-global-css';
         const existing = document.getElementById(styleId);
         if (existing?.getAttribute('data-version') === ST_PHONE_VERSION
-            && existing?.getAttribute('data-revision') === ST_PHONE_CSS_REVISION) return;
+            && existing?.getAttribute('data-revision') === ST_PHONE_CSS_REVISION) {
+            ensurePhoneCssIsolationGuard();
+            return;
+        }
 
         if (_globalCssLoadingPromise) {
             await _globalCssLoadingPromise;
+            ensurePhoneCssIsolationGuard();
             return;
         }
 
@@ -10842,6 +11185,7 @@ if (window.GGP_Loaded) {
 
                 const style = document.createElement('style');
                 style.id = styleId;
+                style.setAttribute('data-owner', 'yuzuki-phone');
                 style.setAttribute('data-source', ST_PHONE_GLOBAL_CSS_URL);
                 style.setAttribute('data-version', ST_PHONE_VERSION);
                 style.setAttribute('data-revision', ST_PHONE_CSS_REVISION);
@@ -10854,6 +11198,597 @@ if (window.GGP_Loaded) {
         })();
 
         await _globalCssLoadingPromise;
+        ensurePhoneCssIsolationGuard();
+    }
+
+    function ensurePhoneCssIsolationGuard() {
+        const head = document.head;
+        if (!head) return;
+
+        let guardStyle = document.getElementById('st-phone-css-isolation-guard');
+        if (!guardStyle) {
+            guardStyle = document.createElement('style');
+            guardStyle.id = 'st-phone-css-isolation-guard';
+            guardStyle.setAttribute('data-owner', 'yuzuki-phone');
+            guardStyle.textContent = `
+                /* Protect the phone from character-card/regex CSS injected into document.head. */
+                #phone-panel-content .phone-screen .wechat-app.wechat-app {
+                    width: 100% !important;
+                    height: 100% !important;
+                    min-width: 0 !important;
+                    min-height: 0 !important;
+                    display: flex !important;
+                    flex-direction: column !important;
+                    position: relative !important;
+                    overflow: hidden !important;
+                    box-sizing: border-box !important;
+                    isolation: isolate !important;
+                }
+
+                #phone-panel-content .phone-screen .phone-view-current:has(> .wechat-app) {
+                    display: block !important;
+                    width: 100% !important;
+                    height: 100% !important;
+                    min-width: 0 !important;
+                    min-height: 0 !important;
+                    max-width: none !important;
+                    max-height: none !important;
+                    position: absolute !important;
+                    inset: 0 !important;
+                    overflow: hidden !important;
+                    box-sizing: border-box !important;
+                }
+
+                #phone-panel-content .phone-screen .wechat-app > .wechat-header {
+                    flex: 0 0 68px !important;
+                    width: 100% !important;
+                    min-width: 0 !important;
+                    height: 68px !important;
+                    min-height: 68px !important;
+                    max-height: 68px !important;
+                    position: relative !important;
+                    inset: auto !important;
+                    box-sizing: border-box !important;
+                }
+
+                #phone-panel-content .phone-screen .wechat-app > .wechat-content.wechat-content {
+                    display: flex !important;
+                    flex: 1 1 0 !important;
+                    flex-direction: column !important;
+                    width: 100% !important;
+                    min-width: 0 !important;
+                    max-width: none !important;
+                    height: 0 !important;
+                    min-height: 0 !important;
+                    max-height: none !important;
+                    margin: 0 !important;
+                    padding: 0 !important;
+                    position: relative !important;
+                    inset: auto !important;
+                    transform: none !important;
+                    overflow-x: hidden !important;
+                    overflow-y: auto !important;
+                    box-sizing: border-box !important;
+                    contain: layout style !important;
+                    overscroll-behavior-y: contain !important;
+                    touch-action: pan-y !important;
+                    -webkit-overflow-scrolling: touch !important;
+                }
+
+                #phone-panel-content .phone-screen .wechat-app > .wechat-content.wechat-content:has(> .chat-room) {
+                    overflow: hidden !important;
+                    contain: layout paint !important;
+                }
+
+                #phone-panel-content .phone-screen .wechat-app .chat-room.chat-room {
+                    inset: 0 !important;
+                    display: flex !important;
+                    flex-direction: column !important;
+                    background-color: transparent !important;
+                    background-size: cover !important;
+                    background-position: center !important;
+                    background-repeat: no-repeat !important;
+                    overflow: hidden !important;
+                    width: auto !important;
+                    min-width: 0 !important;
+                    max-width: none !important;
+                    height: auto !important;
+                    min-height: 0 !important;
+                    max-height: none !important;
+                    margin: 0 !important;
+                    padding: 0 !important;
+                    box-sizing: border-box !important;
+                }
+
+                #phone-panel-content .phone-screen .wechat-app .chat-messages.chat-messages {
+                    flex: 1 1 0 !important;
+                    min-width: 0 !important;
+                    min-height: 0 !important;
+                    overflow-x: hidden !important;
+                    overflow-y: auto !important;
+                    background: transparent !important;
+                    box-sizing: border-box !important;
+                    width: 100% !important;
+                    max-width: none !important;
+                    height: 0 !important;
+                    max-height: none !important;
+                    margin: 0 !important;
+                    position: relative !important;
+                    inset: auto !important;
+                    transform: none !important;
+                    contain: none !important;
+                }
+
+                #phone-panel-content .phone-screen .wechat-app .chat-input-area.chat-input-area {
+                    display: flex !important;
+                    flex-direction: column !important;
+                    align-items: stretch !important;
+                    justify-content: flex-start !important;
+                    gap: 0 !important;
+                    width: 100% !important;
+                    flex: 0 0 auto !important;
+                    position: relative !important;
+                    left: auto !important;
+                    right: auto !important;
+                    bottom: auto !important;
+                    box-sizing: border-box !important;
+                    height: auto !important;
+                    min-height: 0 !important;
+                    max-height: none !important;
+                    margin: 0 !important;
+                    padding-top: 0 !important;
+                    overflow: hidden !important;
+                    contain: layout paint !important;
+                    transform: none !important;
+                }
+
+                #phone-panel-content .phone-screen .wechat-app .quick-reply-panel,
+                #phone-panel-content .phone-screen .wechat-app .quick-reply-panel :is(
+                    div, span, small, label, input, textarea, button
+                ) {
+                    color: #000000 !important;
+                    -webkit-text-fill-color: #000000 !important;
+                    text-shadow: none !important;
+                }
+
+                #phone-panel-content .phone-screen .wechat-app .quick-reply-panel :is(input, textarea)::placeholder {
+                    color: #000000 !important;
+                    -webkit-text-fill-color: #000000 !important;
+                    opacity: 0.45 !important;
+                }
+
+                #phone-panel-content .phone-screen .wechat-app .quick-reply-panel button.quick-reply-send {
+                    color: #ffffff !important;
+                    -webkit-text-fill-color: #ffffff !important;
+                }
+
+                #phone-panel-content .phone-screen .wechat-app .quick-reply-panel button.quick-reply-item > span:first-child {
+                    background: #eef9f2 !important;
+                    background-image: none !important;
+                    border: 0.5px solid #bfe8cf !important;
+                    box-shadow: 0 1px 5px rgba(7, 193, 96, 0.10) !important;
+                }
+
+                #phone-panel-content .phone-screen .wechat-app .quick-reply-panel button.quick-reply-item > span:first-child > i {
+                    color: #65c88a !important;
+                    -webkit-text-fill-color: #65c88a !important;
+                    text-shadow: none !important;
+                }
+
+                #phone-panel-content .phone-screen .wechat-app .chat-input-bar.chat-input-bar {
+                    width: 100% !important;
+                    display: flex !important;
+                    align-items: center !important;
+                    justify-content: space-between !important;
+                    gap: 4px !important;
+                    padding: 6px 8px !important;
+                    box-sizing: border-box !important;
+                }
+
+                #phone-panel-content .phone-screen .wechat-app .chat-input-area,
+                #phone-panel-content .phone-screen .wechat-app .chat-input-area *,
+                #phone-panel-content .phone-screen .wechat-app .chat-input-area *::before,
+                #phone-panel-content .phone-screen .wechat-app .chat-input-area *::after {
+                    box-sizing: border-box !important;
+                }
+
+                #phone-panel-content .phone-screen .wechat-app .chat-input-bar > div {
+                    min-width: 0 !important;
+                    max-width: none !important;
+                }
+
+                #phone-panel-content .phone-screen .wechat-app .chat-input-wrapper.chat-input-wrapper {
+                    display: block !important;
+                    flex: 1 1 0 !important;
+                    width: auto !important;
+                    min-width: 0 !important;
+                    max-width: none !important;
+                    height: auto !important;
+                    margin: 0 !important;
+                    padding: 0 !important;
+                    position: relative !important;
+                    inset: auto !important;
+                    transform: none !important;
+                    overflow: visible !important;
+                }
+
+                #phone-panel-content .phone-screen .wechat-app input.chat-input.chat-input {
+                    appearance: none !important;
+                    -webkit-appearance: none !important;
+                    display: block !important;
+                    width: 100% !important;
+                    min-width: 0 !important;
+                    max-width: none !important;
+                    height: 32px !important;
+                    min-height: 32px !important;
+                    max-height: 32px !important;
+                    margin: 0 !important;
+                    padding: 6px 10px !important;
+                    position: static !important;
+                    transform: none !important;
+                    border-radius: 8px !important;
+                    box-shadow: none !important;
+                    font: inherit !important;
+                    line-height: 19px !important;
+                }
+
+                #phone-panel-content .phone-screen .wechat-app button.input-btn.input-btn {
+                    appearance: none !important;
+                    -webkit-appearance: none !important;
+                    display: inline-flex !important;
+                    flex: 0 0 32px !important;
+                    align-items: center !important;
+                    justify-content: center !important;
+                    width: 32px !important;
+                    min-width: 32px !important;
+                    max-width: 32px !important;
+                    height: 32px !important;
+                    min-height: 32px !important;
+                    max-height: 32px !important;
+                    margin: 0 !important;
+                    padding: 0 !important;
+                    position: static !important;
+                    inset: auto !important;
+                    overflow: visible !important;
+                    border: 0 !important;
+                    border-radius: 0 !important;
+                    background: transparent !important;
+                    background-image: none !important;
+                    box-shadow: none !important;
+                    filter: none !important;
+                    font: inherit !important;
+                    line-height: 1 !important;
+                }
+
+                #phone-panel-content .phone-screen .wechat-app button.input-btn.input-btn > svg {
+                    display: block !important;
+                    flex: 0 0 auto !important;
+                    width: 20px !important;
+                    min-width: 20px !important;
+                    max-width: 20px !important;
+                    height: 20px !important;
+                    min-height: 20px !important;
+                    max-height: 20px !important;
+                    margin: 0 !important;
+                    padding: 0 !important;
+                    position: static !important;
+                    inset: auto !important;
+                    transform: none !important;
+                    overflow: visible !important;
+                    border: 0 !important;
+                    border-radius: 0 !important;
+                    background: transparent !important;
+                    box-shadow: none !important;
+                    filter: none !important;
+                }
+
+                #phone-panel-content .phone-screen .wechat-app button#quick-reply-btn > svg {
+                    width: 22px !important;
+                    min-width: 22px !important;
+                    max-width: 22px !important;
+                    height: 22px !important;
+                    min-height: 22px !important;
+                    max-height: 22px !important;
+                }
+
+                #phone-panel-content .phone-screen .wechat-app .quick-reply-panel.quick-reply-panel {
+                    display: flex !important;
+                    flex: 0 0 auto !important;
+                    flex-direction: column !important;
+                    width: 100% !important;
+                    min-width: 0 !important;
+                    max-width: none !important;
+                    height: auto !important;
+                    margin: 0 !important;
+                    padding: 6px 10px 7px !important;
+                    position: relative !important;
+                    inset: auto !important;
+                    transform: none !important;
+                    overflow: visible !important;
+                    gap: 9px !important;
+                }
+
+                #phone-panel-content .phone-screen .wechat-app :is(.quick-reply-editor-card, .quick-reply-shortcut-card) {
+                    width: 100% !important;
+                    min-width: 0 !important;
+                    max-width: none !important;
+                    height: auto !important;
+                    margin: 0 !important;
+                    position: relative !important;
+                    inset: auto !important;
+                    transform: none !important;
+                }
+
+                #phone-panel-content .phone-screen .wechat-app .quick-reply-shortcut-card.quick-reply-shortcut-card {
+                    display: grid !important;
+                    grid-template-columns: repeat(6, minmax(0, 1fr)) !important;
+                    gap: 6px !important;
+                }
+
+                #phone-panel-content .phone-screen .wechat-app button.quick-reply-item.quick-reply-item {
+                    appearance: none !important;
+                    -webkit-appearance: none !important;
+                    display: flex !important;
+                    flex-direction: column !important;
+                    align-items: center !important;
+                    justify-content: flex-start !important;
+                    width: auto !important;
+                    min-width: 0 !important;
+                    max-width: none !important;
+                    height: auto !important;
+                    min-height: 0 !important;
+                    margin: 0 !important;
+                    padding: 0 !important;
+                    position: static !important;
+                    inset: auto !important;
+                    transform: none !important;
+                    border: 0 !important;
+                    border-radius: 0 !important;
+                    background: transparent !important;
+                    background-image: none !important;
+                    box-shadow: none !important;
+                    filter: none !important;
+                    line-height: normal !important;
+                }
+
+                #phone-panel-content .phone-screen .wechat-app .more-panel.more-panel {
+                    display: block !important;
+                    flex: 0 0 auto !important;
+                    width: 100% !important;
+                    min-width: 0 !important;
+                    max-width: none !important;
+                    height: auto !important;
+                    max-height: 160px !important;
+                    margin: 0 !important;
+                    padding: 10px 0 6px !important;
+                    position: relative !important;
+                    inset: auto !important;
+                    transform: none !important;
+                    overflow-x: hidden !important;
+                    overflow-y: auto !important;
+                    background: transparent !important;
+                }
+
+                #phone-panel-content .phone-screen .wechat-app .more-grid.more-grid {
+                    display: flex !important;
+                    flex-wrap: wrap !important;
+                    width: 100% !important;
+                    min-width: 0 !important;
+                    padding: 0 10px !important;
+                }
+
+                #phone-panel-content .phone-screen .wechat-app .more-item.more-item {
+                    display: flex !important;
+                    flex: 0 0 25% !important;
+                    flex-direction: column !important;
+                    align-items: center !important;
+                    width: 25% !important;
+                    min-width: 0 !important;
+                    max-width: 25% !important;
+                    height: auto !important;
+                    margin: 0 0 10px !important;
+                    padding: 0 !important;
+                    position: static !important;
+                    transform: none !important;
+                }
+
+                #phone-panel-content .phone-screen .wechat-app .more-icon.more-icon {
+                    display: flex !important;
+                    flex: 0 0 36px !important;
+                    align-items: center !important;
+                    justify-content: center !important;
+                    width: 36px !important;
+                    min-width: 36px !important;
+                    max-width: 36px !important;
+                    height: 36px !important;
+                    min-height: 36px !important;
+                    max-height: 36px !important;
+                    margin: 0 0 4px !important;
+                    padding: 0 !important;
+                    position: relative !important;
+                    inset: auto !important;
+                    transform: none !important;
+                    overflow: hidden !important;
+                    background: #eef9f2 !important;
+                    background-image: none !important;
+                    border: 1px solid #bfe8cf !important;
+                    box-shadow: 0 1px 5px rgba(7, 193, 96, 0.10) !important;
+                    color: #65c88a !important;
+                    -webkit-text-fill-color: #65c88a !important;
+                }
+
+                #phone-panel-content .phone-screen .wechat-app .more-icon.more-icon > i,
+                #phone-panel-content .phone-screen .wechat-app .more-icon.more-icon > svg {
+                    color: #65c88a !important;
+                    -webkit-text-fill-color: #65c88a !important;
+                    display: block !important;
+                    width: 20px !important;
+                    max-width: 22px !important;
+                    height: 20px !important;
+                    max-height: 22px !important;
+                    margin: 0 !important;
+                    padding: 0 !important;
+                    position: absolute !important;
+                    top: 50% !important;
+                    left: 50% !important;
+                    right: auto !important;
+                    bottom: auto !important;
+                    transform: translate(-50%, -50%) !important;
+                    background: transparent !important;
+                    border: 0 !important;
+                    box-shadow: none !important;
+                    fill: currentColor !important;
+                    stroke: currentColor !important;
+                    text-shadow: none !important;
+                    line-height: 1 !important;
+                    text-align: center !important;
+                }
+
+                #phone-panel-content .phone-screen .wechat-app .more-icon.more-icon > svg > path {
+                    color: #65c88a !important;
+                    fill: #65c88a !important;
+                    stroke: #65c88a !important;
+                }
+
+                #phone-panel-content .phone-screen .wechat-app .more-icon.more-icon > i {
+                    display: inline-flex !important;
+                    align-items: center !important;
+                    justify-content: center !important;
+                    font-size: 14px !important;
+                    line-height: 20px !important;
+                }
+
+                #phone-panel-content .phone-screen .wechat-app .more-icon.more-icon > i::before {
+                    display: block !important;
+                    width: auto !important;
+                    height: auto !important;
+                    margin: 0 !important;
+                    padding: 0 !important;
+                    position: static !important;
+                    inset: auto !important;
+                    transform: none !important;
+                    font-size: inherit !important;
+                    line-height: 1 !important;
+                    vertical-align: middle !important;
+                }
+
+                #phone-panel-content .phone-screen .wechat-app .more-item[data-action="redpacket"] .more-icon > svg > circle {
+                    color: #eef9f2 !important;
+                    fill: #eef9f2 !important;
+                    stroke: #eef9f2 !important;
+                }
+
+                #phone-panel-content .phone-screen .wechat-app .more-name.more-name {
+                    color: #000000 !important;
+                    -webkit-text-fill-color: #000000 !important;
+                    text-shadow: none !important;
+                }
+
+                #phone-panel-content .phone-screen .wechat-app .wechat-image-source-sheet .wechat-image-source-btn,
+                #phone-panel-content .phone-screen .wechat-app .wechat-image-source-sheet .wechat-image-source-btn > span,
+                #phone-panel-content .phone-screen .wechat-app .wechat-image-source-sheet .wechat-image-source-btn > i,
+                #phone-panel-content .phone-screen .wechat-app .wechat-image-source-sheet .wechat-image-source-btn > i::before {
+                    color: #65c88a !important;
+                    -webkit-text-fill-color: #65c88a !important;
+                    text-shadow: none !important;
+                }
+
+                #phone-panel-content .phone-screen .wechat-app .contact-action-menu .contact-menu-item[data-action="edit"] {
+                    color: #07c160 !important;
+                    -webkit-text-fill-color: #07c160 !important;
+                    text-shadow: none !important;
+                }
+
+                #phone-panel-content .phone-screen .wechat-app .contact-action-menu .contact-menu-item[data-action="delete"] {
+                    color: #ff3b30 !important;
+                    -webkit-text-fill-color: #ff3b30 !important;
+                    text-shadow: none !important;
+                }
+
+                #phone-panel-content .phone-screen .wechat-app .profile-functions .function-icon-wrapper > i,
+                #phone-panel-content .phone-screen .wechat-app .profile-functions .function-icon-wrapper > i::before {
+                    color: #65c88a !important;
+                    -webkit-text-fill-color: #65c88a !important;
+                    text-shadow: none !important;
+                }
+
+                #phone-panel-content .phone-screen .wechat-app.wechat-chatlist-bg-enabled :is(
+                    .wechat-chat-list, .wechat-contacts, .contacts-scrollable,
+                    .contacts-functions, .contacts-list, .wechat-profile
+                ) {
+                    background: transparent !important;
+                    background-image: none !important;
+                }
+
+                #phone-panel-content .phone-screen .wechat-app.wechat-chatlist-bg-enabled :is(
+                    .chat-item, .function-item, .contact-item, .contact-group-item,
+                    .contacts-empty-row, .profile-card, .profile-functions, .profile-stats
+                ) {
+                    background: var(--wechat-glass-bg, rgba(255, 255, 255, 0.24)) !important;
+                    box-sizing: border-box !important;
+                }
+            `;
+        }
+
+        const restorePhoneStyleOrder = () => {
+            _phoneCssIsolationFrame = null;
+            const orderedIds = [
+                'st-phone-global-css',
+                'wechat-styles',
+                'wechat-custom-chat-style',
+                'st-phone-global-text-color-override',
+                'wechat-text-color-override',
+                'st-phone-css-isolation-guard'
+            ];
+            const ownedStyles = orderedIds
+                .map(id => document.getElementById(id))
+                .filter(node => node?.parentNode === head);
+            const allStyles = Array.from(head.children)
+                .filter(node => node.matches('style, link[rel="stylesheet"]'));
+            const tail = allStyles.slice(-ownedStyles.length);
+            // 已处于目标顺序时不要移动，尤其不要重复摘下含 @font-face 的全局样式。
+            if (ownedStyles.every((node, index) => tail[index] === node)) return;
+            ownedStyles.forEach(node => head.appendChild(node));
+        };
+
+        const scheduleRestore = () => {
+            if (_phoneCssIsolationFrame !== null) return;
+            _phoneCssIsolationFrame = window.requestAnimationFrame(restorePhoneStyleOrder);
+        };
+
+        if (guardStyle.parentNode !== head) head.appendChild(guardStyle);
+        restorePhoneStyleOrder();
+
+        if (!_phoneCssIsolationObserver) {
+            _phoneCssIsolationObserver = new MutationObserver((mutations) => {
+                const ownedStyleIds = new Set([
+                    'st-phone-global-css',
+                    'wechat-styles',
+                    'wechat-custom-chat-style',
+                    'st-phone-global-text-color-override',
+                    'wechat-text-color-override',
+                    'st-phone-css-isolation-guard'
+                ]);
+                const hasExternalStyleChange = mutations.some((mutation) => {
+                    if (mutation.type !== 'childList') return false;
+                    const changedStyle = mutation.target instanceof HTMLElement
+                        ? mutation.target.closest('style')
+                        : mutation.target.parentElement?.closest?.('style');
+                    if (changedStyle
+                        && !ownedStyleIds.has(changedStyle.id)
+                        && changedStyle.getAttribute('data-owner') !== 'yuzuki-phone') {
+                        return true;
+                    }
+                    return [...mutation.addedNodes].some((node) => {
+                        if (!(node instanceof HTMLElement)) return false;
+                        if (!node.matches('style, link[rel="stylesheet"]')) return false;
+                        return !ownedStyleIds.has(node.id) && node.getAttribute('data-owner') !== 'yuzuki-phone';
+                    });
+                });
+                if (hasExternalStyleChange) scheduleRestore();
+            });
+            _phoneCssIsolationObserver.observe(head, { childList: true, subtree: true });
+        }
     }
 
     // 初始化
@@ -10912,6 +11847,7 @@ if (window.GGP_Loaded) {
                 promptManager: null,
                 ttsManager: ttsManager,
                 imageGenerationManager: imageGenerationManager,
+                imageAPI: createPublicImageAPI(() => window.VirtualPhone?.imageGenerationManager),
                 worldbookManager: worldbookManager,
                 applyPhoneShellScale: applyPhoneShellScale,
                 applyGlobalFontScale: applyGlobalFontScale,
@@ -10960,6 +11896,8 @@ if (window.GGP_Loaded) {
                 _autoCalendarProbeCount: 0,
                 _storyImageAutoRunning: false
             };
+
+            window.dispatchEvent(new CustomEvent('yuzuki-phone:image-api-ready', { detail: { version: 1 } }));
 
             try {
                 registerPaymentMessageFormatter();
@@ -11305,7 +12243,7 @@ if (window.GGP_Loaded) {
                             phoneShell?.showNotification('错误', '微信模块加载失败', '❌');
                         });
                 } else if (appId === 'diary') {
-                    import(`./apps/diary/diary-app.js?v=${ST_PHONE_VERSION}&r=${ST_PHONE_APP_SWIPE_REVISION}`)
+                    import(`./apps/diary/diary-app.js?v=${ST_PHONE_VERSION}&r=20261114-hidden-state`)
                         .then(module => {
                             try {
                                 if (!window.VirtualPhone.diaryApp) {
@@ -11447,7 +12385,7 @@ if (window.GGP_Loaded) {
                             phoneShell?.showNotification('错误', '魔坊模块加载失败', '❌');
                         });
                 } else if (appId === 'wangxiang') {
-                    import(`./apps/wangxiang/wangxiang-app.js?v=${ST_PHONE_VERSION}&r=${ST_PHONE_APP_SWIPE_REVISION}`)
+                    import(`./apps/wangxiang/wangxiang-app.js?v=${ST_PHONE_VERSION}&r=${ST_PHONE_WANGXIANG_MODULE_REVISION}`)
                         .then(async module => {
                             try {
                                 if (!window.VirtualPhone.wangxiangApp) {
@@ -11617,7 +12555,7 @@ if (window.GGP_Loaded) {
 
                     let wechatData = window.VirtualPhone?.wechatApp?.wechatData || window.VirtualPhone?.cachedWechatData;
                     if (!wechatData) {
-                        const module = await import('./apps/wechat/wechat-data.js?v=20261022-integration164');
+                        const module = await import('./apps/wechat/wechat-data.js?v=20261204-integration171');
                         wechatData = new module.WechatData(storage);
                     }
 
@@ -11847,7 +12785,7 @@ if (window.GGP_Loaded) {
                                     || window.VirtualPhone.cachedWechatData
                                     || null;
                                 if (!wechatDataInstance && storage) {
-                                    const module = await import('./apps/wechat/wechat-data.js?v=20261022-integration164');
+                                    const module = await import('./apps/wechat/wechat-data.js?v=20261204-integration171');
                                     if (getCurrentTavernConversationIdentity() !== sourceConversationId) {
                                         console.warn('⚠️ 微信删楼回滚期间会话已切换，丢弃旧会话回调');
                                         return;
@@ -12148,7 +13086,7 @@ if (window.GGP_Loaded) {
                                     let wechatDataInstance = window.VirtualPhone?.wechatApp?.wechatData || window.VirtualPhone?.cachedWechatData;
                                     if (!wechatDataInstance && storage) {
                                         try {
-                                            const module = await import('./apps/wechat/wechat-data.js?v=20261022-integration164');
+                                            const module = await import('./apps/wechat/wechat-data.js?v=20261204-integration171');
                                             if (!window.VirtualPhone) window.VirtualPhone = {};
                                             window.VirtualPhone.cachedWechatData = new module.WechatData(storage);
                                             wechatDataInstance = window.VirtualPhone.cachedWechatData;
@@ -12230,6 +13168,28 @@ if (window.GGP_Loaded) {
                                         const includeHoneyOfflineRaw = storage.get('offline-honey-chat-enabled');
                                         const includeHoneyOffline = includeHoneyOfflineRaw === true || includeHoneyOfflineRaw === 'true' || includeHoneyOfflineRaw === 1;
                                         const contacts = Array.isArray(wechatDataParsed.contacts) ? wechatDataParsed.contacts : [];
+                                        const hiddenOfflineContactIds = new Set(
+                                            (Array.isArray(wechatDataParsed?.userInfo?.offlinePromptHiddenContactIds)
+                                                ? wechatDataParsed.userInfo.offlinePromptHiddenContactIds
+                                                : [])
+                                                .map(id => String(id || '').trim())
+                                                .filter(Boolean)
+                                        );
+                                        const normalizeOfflineContactAlias = value => String(value || '').trim().toLowerCase();
+                                        const hiddenOfflineContactAliases = new Set(
+                                            contacts
+                                                .filter(contact => hiddenOfflineContactIds.has(String(contact?.id || '').trim()))
+                                                .flatMap(contact => [contact?.name, contact?.nickname, contact?.remark, contact?.realName])
+                                                .map(normalizeOfflineContactAlias)
+                                                .filter(Boolean)
+                                        );
+                                        const isOfflinePromptHiddenSingleChat = (chat) => {
+                                            if (!chat || chat.type === 'group') return false;
+                                            const contactId = String(chat.contactId || '').trim();
+                                            if (contactId && hiddenOfflineContactIds.has(contactId)) return true;
+                                            if (hiddenOfflineContactIds.has(String(chat.id || '').trim())) return true;
+                                            return hiddenOfflineContactAliases.has(normalizeOfflineContactAlias(chat.name));
+                                        };
                                         const customEmojis = Array.isArray(wechatDataParsed.customEmojis) ? wechatDataParsed.customEmojis : [];
                                         const contactMap = new Map(
                                             contacts
@@ -12303,6 +13263,7 @@ if (window.GGP_Loaded) {
                                         };
                                         if (includeHoneyOffline) {
                                             for (const contact of contacts) {
+                                                if (hiddenOfflineContactIds.has(String(contact?.id || '').trim())) continue;
                                                 if (!isHoneySource(contact)) continue;
                                                 const honeyHostName = resolveHoneyOfflineHostName(contact);
                                                 const honeySummary = await readHoneyOfflineSummary(contact);
@@ -12519,6 +13480,7 @@ if (window.GGP_Loaded) {
                                         const honeyInviteStates = [];
                                         allChats.forEach((chat) => {
                                             if (!chat || chat.type === 'group' || !chat.honeyInviteState) return;
+                                            if (isOfflinePromptHiddenSingleChat(chat)) return;
                                             const state = chat.honeyInviteState;
                                             const decision = String(state?.decision || '').trim();
                                             if (!decision) return;
@@ -12566,6 +13528,9 @@ if (window.GGP_Loaded) {
 
                                         // 🔥 线下模式：使用线下专属的条数限制
                                         for (const chat of allChats) {
+                                            if (isOfflinePromptHiddenSingleChat(chat)) {
+                                                continue;
+                                            }
                                             const offlineHistoryInjectRaw = chat?.injectOfflineHistoryEnabled;
                                             const shouldInjectOfflineHistory = offlineHistoryInjectRaw !== false
                                                 && offlineHistoryInjectRaw !== 'false'
@@ -12690,6 +13655,17 @@ if (window.GGP_Loaded) {
                                                         content = formatXCardForOfflinePrompt(msg);
                                                     } else if (msg.type === 'wangxiang_task_card' || msg.type === 'wangxiang_task_confirmation' || msg.type === 'wangxiang_task_invitation') {
                                                         content = formatWangxiangTaskForOfflinePrompt(msg);
+                                                    } else if (msg.type === 'file_card') {
+                                                        content = formatWechatFile(msg.fileTitle, msg.fileText);
+                                                    } else if (msg.type === 'forward_card') {
+                                                        // 转发卡片的 content 保存了完整原文和原消息时间，不能走类型占位符兜底。
+                                                        const savedContent = String(msg.content || '').trim();
+                                                        const entries = Array.isArray(msg.forwardEntries) ? msg.forwardEntries : [];
+                                                        const entryContent = entries.map(entry => {
+                                                            const originalTime = [entry.date, entry.time].filter(Boolean).join(' ');
+                                                            return `${entry.sender || '未知发言人'}${originalTime ? `（${originalTime}）` : ''}：${entry.content || ''}`;
+                                                        }).join('\n\n');
+                                                        content = savedContent || (entryContent ? `【转发聊天记录】\n${entryContent}` : '[聊天记录内容缺失]');
                                                     } else if (msg.type === 'poker_card') {
                                                         const poker = msg.pokerData || {};
                                                         content = poker.content || poker.desc || msg.content || '[德州扑克分享]';
@@ -12804,7 +13780,7 @@ if (window.GGP_Loaded) {
                                                             'location': `[定位]（${String(msg.locationText || msg.locationAddress || msg.content || '未知位置').trim() || '未知位置'}）`,
                                                             'video': '[视频通话]',
                                                             'transfer': `[转账 ¥${msg.amount}]（状态：${paymentStatus === 'received' ? '已收款' : (paymentStatus === 'refunded' ? '已退回' : '未收款')}）`,
-                                                            'redpacket': `[红包 ¥${msg.amount}]（状态：${paymentStatus === 'opened' ? '已领取' : (paymentStatus === 'refunded' ? '已退回' : '未领取')}）`
+                                                            'redpacket': `[红包 ¥${msg.amount}]（状态：${wechatDataInstance?.getRedPacketStatusText?.(msg) || (paymentStatus === 'opened' ? '已领取' : (paymentStatus === 'refunded' ? '已退回' : '未领取'))}）`
                                                         };
                                                         content = typeMap[msg.type] || `[${msg.type}]`;
                                                     }
@@ -12955,29 +13931,27 @@ if (window.GGP_Loaded) {
                                                             })}`;
                                                         }
                                                         const contactNames = [];
-                                                        const personalImageTagRows = [];
+                                                        const personalImageRealNames = [];
                                                         const groupItems = [];
-                                                        const userTags = String(wechatDataParsed?.userInfo?.naiPromptTags || wechatDataParsed?.userInfo?.imageTags || '')
-                                                            .split(/[,，\n]+/)
-                                                            .map(tag => tag.trim())
-                                                            .filter(Boolean)
-                                                            .join(', ');
-                                                        const userImageVariableName = String(
-                                                            wechatDataParsed?.userInfo?.realName
-                                                            || wechatDataParsed?.userInfo?.name
-                                                            || 'user'
-                                                        ).replace(/[{}\r\n]/g, '').trim() || 'user';
-                                                        if (userTags) personalImageTagRows.push(`{{${userImageVariableName}}}：${userTags}`);
+                                                        const hiddenOfflineContactIds = new Set(
+                                                            (Array.isArray(wechatDataParsed?.userInfo?.offlinePromptHiddenContactIds)
+                                                                ? wechatDataParsed.userInfo.offlinePromptHiddenContactIds
+                                                                : [])
+                                                                .map(id => String(id || '').trim())
+                                                                .filter(Boolean)
+                                                        );
                                                         const contacts = wechatDataParsed.contacts || [];
                                                         contacts.forEach(c => {
+                                                            if (hiddenOfflineContactIds.has(String(c?.id || '').trim())) return;
                                                             const name = String(c?.remark || c?.nickname || c?.name || c?.realName || '').trim();
                                                             if (name) contactNames.push(c?.blocked ? `${name}（已拉黑）` : name);
-                                                            const tags = String(c?.naiPromptTags || c?.imageTags || '')
+                                                            const realName = String(c?.realName || '').replace(/[{}\r\n]/g, '').trim();
+                                                            const hasFixedImageTags = String(c?.naiPromptTags || c?.imageTags || '')
                                                                 .split(/[,，\n]+/)
-                                                                .map(tag => tag.trim())
-                                                                .filter(Boolean)
-                                                                .join(', ');
-                                                            if (name && tags) personalImageTagRows.push(`${name}：${tags}`);
+                                                                .some(tag => tag.trim());
+                                                            if (realName && hasFixedImageTags && !personalImageRealNames.includes(realName)) {
+                                                                personalImageRealNames.push(realName);
+                                                            }
                                                         });
                                                         const chats = wechatDataParsed.chats || [];
                                                         chats.forEach(chat => {
@@ -12996,7 +13970,7 @@ if (window.GGP_Loaded) {
                                                         if (contactNames.length > 0) parts.push(`好友：${wechatFriendsList}`);
                                                         if (groupItems.length > 0) parts.push(`群聊：${wechatGroupsList}`);
                                                         wechatContactsList = parts.join('；') || '暂无联系人';
-                                                        personalImageTagInfo = personalImageTagRows.length > 0 ? personalImageTagRows.join('\n') : '暂无';
+                                                        personalImageTagInfo = personalImageRealNames.length > 0 ? personalImageRealNames.join('\n') : '暂无';
                                                     } else {
                                                         wechatContactsList = '暂无联系人';
                                                         wechatFriendsList = '暂无好友';
@@ -13120,7 +14094,7 @@ if (window.GGP_Loaded) {
                                         if (diaryInjectEnabled) {
                                             let diaryData = window.VirtualPhone?.diaryApp?.diaryData || null;
                                             if (!diaryData) {
-                                                const diaryModule = await import('./apps/diary/diary-data.js?v=20261022-integration164');
+                                                const diaryModule = await import('./apps/diary/diary-data.js?v=20261110-batch-notifications');
                                                 diaryData = new diaryModule.DiaryData(storage);
                                             }
                                             diaryHistoryContent = diaryData?.buildOfflineInjectionContent?.() || '';
@@ -13187,7 +14161,7 @@ if (window.GGP_Loaded) {
                                                 const parsed = typeof saved === 'string' ? JSON.parse(saved) : saved;
                                                 managedTasks = Array.isArray(parsed) ? parsed : [];
                                             }
-                                            const wangxiangModule = await import(`./apps/wangxiang/wangxiang-app.js?v=${ST_PHONE_VERSION}&r=${ST_PHONE_APP_SWIPE_REVISION}`);
+                                            const wangxiangModule = await import(`./apps/wangxiang/wangxiang-app.js?v=${ST_PHONE_VERSION}&r=${ST_PHONE_WANGXIANG_MODULE_REVISION}`);
                                             wangxiangTaskContent = wangxiangModule.buildWangxiangTaskInjectionContent(managedTasks);
                                         }
                                     } catch (e) {
@@ -13209,7 +14183,7 @@ if (window.GGP_Loaded) {
                                                 const parsed = typeof saved === 'string' ? JSON.parse(saved) : saved;
                                                 orders = Array.isArray(parsed) ? parsed : [];
                                             }
-                                            const wangxiangModule = await import(`./apps/wangxiang/wangxiang-app.js?v=${ST_PHONE_VERSION}&r=${ST_PHONE_APP_SWIPE_REVISION}`);
+                                            const wangxiangModule = await import(`./apps/wangxiang/wangxiang-app.js?v=${ST_PHONE_VERSION}&r=${ST_PHONE_WANGXIANG_MODULE_REVISION}`);
                                             const currentUserName = String(SillyTavern?.getContext?.()?.name1 || '用户');
                                             wangxiangOrderContent = wangxiangModule.buildWangxiangOrderInjectionContent(orders, currentUserName);
                                         }

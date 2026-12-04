@@ -6,9 +6,10 @@
  * ======================================================== */
 
 import { AlbumData } from './album-data.js?v=1.4.4&r=20261021-album-lazy-folds';
-import { ALBUM_CSS_URL, AlbumView } from './album-view.js?v=1.4.4&r=20261021-album-lazy-folds';
-import { StoryImageOverlay } from './story-image-overlay.js?v=20261021-story-image-back-return';
+import { ALBUM_CSS_URL, AlbumView } from './album-view.js?v=1.4.4&r=20261114-stable-picture-icons';
+import { StoryImageOverlay } from './story-image-overlay.js?v=20261114-stable-picture-icons';
 import { applyPhoneTagFilter } from '../../config/tag-filter.js';
+import { resolveImageMime } from '../../config/image-mime.js';
 
 export class AlbumApp {
     constructor(phoneShell, storage) {
@@ -17,6 +18,7 @@ export class AlbumApp {
         this._cssRenderPending = false;
         this._cssReadyPromise = null;
         this.storyTagBusyFloors = new Set();
+        this.storyTagAbortControllers = new Map();
         this.storyImageBusyFloors = new Set();
 
         this._preloadCSS();
@@ -157,6 +159,19 @@ export class AlbumApp {
         return this.storyTagBusyFloors.has(Number(floor));
     }
 
+    isStoryTagStopping(floor) {
+        return this.storyTagAbortControllers.get(Number(floor))?.signal?.aborted === true;
+    }
+
+    cancelStoryTagGeneration(floor) {
+        const targetFloor = Number(floor);
+        const controller = this.storyTagAbortControllers.get(targetFloor);
+        if (!controller || controller.signal.aborted) return false;
+        controller.abort();
+        this._refreshStoryImageSurface();
+        return true;
+    }
+
     isStoryImageBusy(floor) {
         return this.storyImageBusyFloors.has(Number(floor));
     }
@@ -177,6 +192,55 @@ export class AlbumApp {
             console.warn('读取正文生图供应商失败:', error);
         }
         return '';
+    }
+
+    getStoryImagePresets() {
+        const provider = this.getCurrentStoryImageProvider();
+        const openai = provider === 'openai';
+        const prefix = openai ? 'phone-image-openai' : 'phone-image';
+        const mapKey = openai ? `${prefix}-presets-by-app` : `${prefix}-prompt-presets-by-app`;
+        let presets = [];
+        try {
+            const raw = this.storage.get(mapKey);
+            const map = typeof raw === 'string' ? JSON.parse(raw || '{}') : raw;
+            presets = provider !== 'comfyui' && Array.isArray(map?.story) ? map.story.filter(item => item?.id && item?.name) : [];
+        } catch (_error) { /* An empty list leaves the current settings intact. */ }
+        const activeKey = openai ? `${prefix}-story-active-preset` : `${prefix}-story-active-prompt-preset`;
+        return { presets, activeId: String(this.storage.get(activeKey) || ''), activeKey, prefix, openai };
+    }
+
+    async switchStoryImagePreset(id) {
+        const { presets, activeKey, prefix, openai } = this.getStoryImagePresets();
+        const preset = presets.find(item => String(item.id) === String(id));
+        if (!preset) return false;
+        const save = (key, value) => this.storage.set(key, value);
+        for (const [field, suffix] of [['fixedPrompt', 'fixed-prompt'], ['fixedPromptEnd', 'fixed-prompt-end'], ['negativePrompt', 'negative-prompt']]) {
+            await save(`${prefix}-story-${suffix}`, String(preset[field] || ''));
+        }
+        if (openai) await save(`${prefix}-story-prompt-draft-initialized`, true);
+        const fields = openai
+            ? { openaiModel: 'openai-model', openaiQuality: 'openai-quality' }
+            : { novelaiModel: 'novelai-model', novelaiMode: 'novelai-mode', novelaiEffort: 'novelai-effort', novelaiSampler: 'novelai-sampler', novelaiSchedule: 'novelai-schedule' };
+        for (const [field, suffix] of Object.entries(fields)) {
+            if (preset[field]) await save(`phone-image-${suffix}`, String(preset[field]));
+        }
+        const numbers = [
+            ['storyWidth', 'story-width', 832, 64, 2048, true],
+            ['storyHeight', 'story-height', 1216, 64, 2048, true]
+        ];
+        if (!openai) numbers.push(
+            ['steps', 'steps', 28, 1, 50, true], ['scale', 'scale', 6, 0, 50, false],
+            ['cfgRescale', 'cfg-rescale', 0.2, 0, 1, false], ['seed', 'seed', -1, -1, 4294967295, true]
+        );
+        for (const [field, suffix, fallback, min, max, integer] of numbers) {
+            if ((preset[field] === undefined || preset[field] === '') && !field.startsWith('story')) continue;
+            let value = Number(preset[field]);
+            if (!Number.isFinite(value) || (field.startsWith('story') && value < 64)) value = fallback;
+            value = Math.min(max, Math.max(min, value));
+            await save(`phone-image-${suffix}`, integer ? Math.round(value) : value);
+        }
+        await save(activeKey, String(preset.id));
+        return true;
     }
 
     _cleanStoryTags(value = '') {
@@ -299,7 +363,7 @@ export class AlbumApp {
         if (!Array.isArray(entries) || entries.length === 0) return '暂无';
         return entries.map((entry) => {
             const variables = (entry.displayAliases || entry.aliases).map(alias => `{{${alias}}}`).join('、');
-            return `- ${variables}（同一固定形象角色；按剧情中的称呼原样输出其中一个变量）`;
+            return `- ${variables}`;
         }).join('\n');
     }
 
@@ -326,17 +390,52 @@ export class AlbumApp {
 
         const unresolved = new Set();
         const replacements = [];
-        const prompt = String(rawTags || '').replace(/\{\{\s*([^{}\n]+?)\s*\}\}/g, (token, rawName) => {
+        const replacedVariables = String(rawTags || '').replace(/\{\{\s*([^{}\n]+?)\s*\}\}/g, (_token, rawName) => {
             const name = this._normalizeStoryCharacterAlias(rawName);
             const key = name.replace(/\s+/g, '').toLowerCase();
             const fixedTags = tagsByAlias.get(key);
             if (!fixedTags) {
                 unresolved.add(name || String(rawName || '').trim());
-                return token;
+                return _token;
             }
             replacements.push({ name, tags: fixedTags });
             return fixedTags;
         });
+        let inCharacterBlock = false;
+        const replacedPrompt = replacedVariables.split('\n').map((line) => {
+            const sectionMatch = line.match(/^(\s*)([a-zA-Z][\w-]*\d*)\s*:\s*(.*)$/);
+            let content = line;
+            let prefix = '';
+            if (sectionMatch) {
+                const sectionName = sectionMatch[2].toLowerCase();
+                inCharacterBlock = /^character\d+$/.test(sectionName);
+                if (!inCharacterBlock) return line;
+                prefix = `${sectionMatch[1]}${sectionMatch[2]}:`;
+                content = sectionMatch[3];
+            }
+            if (!inCharacterBlock || !content.trim()) return line;
+
+            const resolvedContent = content.split(',').map((part) => {
+                const rawName = part.trim();
+                const name = this._normalizeStoryCharacterAlias(rawName);
+                const key = name.replace(/\s+/g, '').toLowerCase();
+                const fixedTags = tagsByAlias.get(key);
+                if (!fixedTags) return part;
+                replacements.push({ name, tags: fixedTags });
+                const leadingSpace = part.match(/^\s*/)?.[0] || '';
+                const trailingSpace = part.match(/\s*$/)?.[0] || '';
+                return `${leadingSpace}${fixedTags}${trailingSpace}`;
+            }).join(',');
+            return prefix ? `${prefix}${resolvedContent ? ` ${resolvedContent.trimStart()}` : ''}` : resolvedContent;
+        }).join('\n');
+        const prompt = replacedPrompt
+            .split('\n')
+            .map(line => line
+                .replace(/,[ \t]*(?=,)/g, '')
+                .replace(/^[ \t]*,[ \t]*/, '')
+                .replace(/[ \t]*,[ \t]*$/, '')
+                .trimEnd())
+            .join('\n');
         return { prompt, replacements, unresolved: [...unresolved] };
     }
 
@@ -399,6 +498,60 @@ export class AlbumApp {
             .replace(/!\[[^\]]*\]\(data:image[^)]*\)/gi, '[图片]')
             .trim();
         return content;
+    }
+
+    _getStoryMemoryPermissions() {
+        try {
+            const raw = this.storage?.get?.('phone_memory_permissions');
+            const all = raw ? (typeof raw === 'string' ? JSON.parse(raw) : raw) : {};
+            return { allowTable: true, allowVector: true, ...(all?.story || {}) };
+        } catch (_) { return { allowTable: true, allowVector: true }; }
+    }
+
+    async _buildStoryMemoryMessages(queryText = '') {
+        const perms = this._getStoryMemoryPermissions();
+        const memory = window.YuzukiMemory;
+        if (!memory) return [];
+        const messages = [];
+        let pluginSettings = {};
+        try { pluginSettings = memory.GlobalSettings?.get?.('yzm_memory_global_plugin_settings', {}) || {}; } catch (_) { pluginSettings = {}; }
+        const tableInjectionEnabled = pluginSettings.injectMemoryTable !== false && pluginSettings.injectTable !== false;
+        if (perms.allowTable === true && tableInjectionEnabled) {
+            try {
+                const fallbackState = memory.VariableInjector?.createDefaultState?.() || {};
+                const state = memory.Storage?.loadState?.(fallbackState) || fallbackState;
+                const tableMessages = memory.VariableInjector?.buildTableMessages?.(state) || [];
+                tableMessages.forEach((message, index) => {
+                    const content = String(message?.content || message?.text || '').trim();
+                    if (!content) return;
+                    messages.push({
+                        role: 'system',
+                        content,
+                        name: message?.name || `SYSTEM (记忆表格${index + 1})`,
+                        isPhoneMessage: true,
+                        yzmMemoryInjectionType: 'table'
+                    });
+                });
+            } catch (error) { console.warn('[正文生图] 读取记忆表格失败:', error); }
+        }
+        if (perms.allowVector === true && String(queryText || '').trim()) {
+            try {
+                const results = await memory.VectorStore?.search?.(String(queryText).trim(), null, { ignoreInjectionSetting: false });
+                const vectorItems = (Array.isArray(results) ? results : []).slice(0, 8);
+                vectorItems.forEach((item, index) => {
+                    const content = String(item?.text || '').trim();
+                    if (!content) return;
+                    messages.push({
+                        role: 'system',
+                        content: `【记忆插件向量检索 ${index + 1}】\n${content}\n\n仅作为当前楼层背景参考，不得把无关记忆直接画入画面。`,
+                        name: 'SYSTEM (记忆向量检索)',
+                        isPhoneMessage: true,
+                        yzmMemoryInjectionType: 'vector'
+                    });
+                });
+            } catch (error) { console.warn('[正文生图] 向量检索失败:', error); }
+        }
+        return messages;
     }
 
     async _buildStoryTagMessages(source, targetFloor) {
@@ -467,6 +620,8 @@ export class AlbumApp {
             previousUserText ? `${variables.user}: ${previousUserText}` : '',
             `${variables.char}: ${storyMessageText}`
         ].filter(Boolean).join('\n\n');
+        const memoryMessages = await this._buildStoryMemoryMessages(`${contextLines}\n${storyMessageText}`);
+        messages.push(...memoryMessages);
         messages.push({
             role: 'user',
             content: `Selected story floor ${targetFloor}:\n<story>\n${contextLines}\n</story>\n\nGenerate the final image prompt now.`,
@@ -501,22 +656,32 @@ export class AlbumApp {
             return { success: false, reason: 'api-unavailable' };
         }
 
+        const controller = new AbortController();
+        const externalSignal = options.signal;
+        const forwardExternalAbort = () => controller.abort();
+        if (externalSignal?.aborted) controller.abort();
+        else externalSignal?.addEventListener?.('abort', forwardExternalAbort, { once: true });
+        const operationOptions = { ...options, signal: controller.signal };
+
+        this.storyTagAbortControllers.set(targetFloor, controller);
         this.storyTagBusyFloors.add(targetFloor);
         this._refreshStoryImageSurface();
         try {
-            this._assertStoryOperationCurrent(targetFloor, source.message, options);
+            this._assertStoryOperationCurrent(targetFloor, source.message, operationOptions);
             const messages = await this._buildStoryTagMessages(source, targetFloor);
+            this._assertStoryOperationCurrent(targetFloor, source.message, operationOptions);
             const result = await apiManager.callAI(messages, {
                 appId: 'story',
                 max_tokens: 520,
-                stream: false,
-                signal: options.signal
+                signal: controller.signal
             });
-            if (result?.aborted || options.signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+            if (result?.aborted || controller.signal.aborted) throw new DOMException('Aborted', 'AbortError');
             if (result?.success === false) throw new Error(result?.error || '小手机 API 未能生成 TAG');
-            const tags = this._cleanStoryTags(result?.summary || result?.content || result?.text || '');
-            if (!tags) throw new Error('小手机 API 返回的 TAG 为空');
-            this._assertStoryOperationCurrent(targetFloor, source.message, options);
+            const cleanedTags = this._cleanStoryTags(result?.summary || result?.content || result?.text || '');
+            if (!cleanedTags) throw new Error('小手机 API 返回的 TAG 为空');
+            // 提前展开固定形象，供用户检查和修改；发送时不再改写这些内容。
+            const tags = this._resolveStoryFixedImageTags(cleanedTags).prompt;
+            this._assertStoryOperationCurrent(targetFloor, source.message, operationOptions);
             await this.albumData.setStoryFloorTags(targetFloor, tags, source.message);
             this.storyImageOverlay.clearTagDraft(targetFloor);
             this.storyImageOverlay.showTagBack(targetFloor);
@@ -525,7 +690,7 @@ export class AlbumApp {
             }
             return { success: true, floor: targetFloor, tags, message: source.message };
         } catch (error) {
-            const aborted = options.signal?.aborted === true || error?.name === 'AbortError';
+            const aborted = controller.signal.aborted === true || error?.name === 'AbortError';
             const stale = error?.code === 'STORY_FLOOR_STALE';
             if (aborted) return { success: false, reason: 'aborted', aborted: true, error };
             if (stale) return { success: false, reason: 'stale-floor', stale: true, error };
@@ -535,6 +700,10 @@ export class AlbumApp {
             }
             return { success: false, reason: 'request-failed', error };
         } finally {
+            externalSignal?.removeEventListener?.('abort', forwardExternalAbort);
+            if (this.storyTagAbortControllers.get(targetFloor) === controller) {
+                this.storyTagAbortControllers.delete(targetFloor);
+            }
             this.storyTagBusyFloors.delete(targetFloor);
             this._refreshStoryImageSurface();
         }
@@ -609,13 +778,9 @@ export class AlbumApp {
         try {
             this._assertStoryOperationCurrent(targetFloor, target.message, options);
             await this.albumData.setStoryFloorTags(targetFloor, tags, target.message);
-            const resolved = this._resolveStoryFixedImageTags(tags);
-            if (resolved.unresolved.length > 0) {
-                throw new Error(`未找到以下固定形象角色的专属生图 Tags：${resolved.unresolved.map(name => `{{${name}}}`).join('、')}`);
-            }
             const result = await imageGenerationManager.generate({
                 app: 'story',
-                prompt: resolved.prompt,
+                prompt: tags,
                 signal: options.signal
             });
             this._assertStoryOperationCurrent(targetFloor, target.message, options);
@@ -690,10 +855,18 @@ export class AlbumApp {
             }
             const response = await fetch(safeUrl, { cache: 'no-store', signal: options.signal });
             if (!response.ok) throw new Error(`读取生图结果失败（HTTP ${response.status}）`);
-            const blob = await response.blob();
-            if (!String(blob.type || '').toLowerCase().startsWith('image/')) {
-                throw new Error('生图接口返回的内容不是有效图片');
+            const reportedMime = String(response.headers?.get?.('content-type') || '')
+                .split(';')[0]
+                .trim()
+                .toLowerCase();
+            const arrayBuffer = await response.arrayBuffer();
+            const bytes = new Uint8Array(arrayBuffer || new ArrayBuffer(0));
+            const resolvedMime = resolveImageMime(bytes, reportedMime);
+            if (!bytes.length || !resolvedMime) {
+                const typeLabel = reportedMime || '未提供';
+                throw new Error(`生图接口返回的内容不是有效图片（Content-Type: ${typeLabel}）`);
             }
+            const blob = new Blob([bytes], { type: resolvedMime });
             storedUrl = await uploader.uploadBlob(blob, prefix, {
                 skipExistenceCheck: true,
                 signal: options.signal

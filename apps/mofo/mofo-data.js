@@ -14,6 +14,7 @@
 // ========================================
 
 import { parseForumPayload, parseStructuredPayload, renderMofoTemplate } from './mofo-renderer.js';
+import { findMofoTagBlocks } from './mofo-tag-parser.js';
 
 export class MofoData {
     constructor(storage) {
@@ -182,6 +183,24 @@ export class MofoData {
             Object.prototype.hasOwnProperty.call(safeState, key)
         );
         if (!hasLetterFields) return safeState;
+
+        // The ten-column template owns pagination; p1-p5 are input fragments only.
+        if (source.includes('data-letter-layout="ten-columns"')) {
+            const characters = Array.from(['p1', 'p2', 'p3', 'p4', 'p5']
+                .map(key => this._templateValueToString(safeState[key]).trim()).join(''));
+            const rows = 26;
+            const needsSecondPage = characters.length > rows * 9;
+            const firstPageSize = needsSecondPage ? rows * 10 : characters.length;
+            const makeColumns = (text, count) => Array.from({ length: count }, (_, index) => ({
+                text: text.slice(index * rows, index === count - 1 ? undefined : (index + 1) * rows).join('')
+            }));
+            return {
+                ...safeState,
+                letterHasSecondPage: needsSecondPage,
+                letterFirstColumns: makeColumns(characters.slice(0, firstPageSize), needsSecondPage ? 10 : 9),
+                letterSecondColumns: makeColumns(characters.slice(firstPageSize), 9)
+            };
+        }
 
         const parts = ['p1', 'p2', 'p3', 'p4', 'p5']
             .map(key => this._templateValueToString(safeState[key]).trim());
@@ -1618,17 +1637,9 @@ export class MofoData {
             const safeTag = this._normalizeTagName(item.tagName || item.name, item.name);
             if (!safeTag) return;
 
-            const regex = new RegExp(
-                `(?:<|&lt;)\\s*${this._escapeRegex(safeTag)}\\s*(?:>|&gt;)([\\s\\S]*?)(?:<|&lt;)\\s*\\/\\s*${this._escapeRegex(safeTag)}\\s*(?:>|&gt;)`,
-                'gi'
-            );
-            let match = null;
-            while ((match = regex.exec(sourceText)) !== null) {
+            for (const block of findMofoTagBlocks(sourceText, safeTag)) {
                 blocks.push({
-                    index: match.index,
-                    length: match[0].length,
-                    fullMatch: match[0],
-                    payload: String(match[1] || ''),
+                    ...block,
                     item: this._clone(item)
                 });
             }
@@ -1676,18 +1687,12 @@ export class MofoData {
             const messageIndex = isObjectEntry && Number.isInteger(entry.messageIndex)
                 ? entry.messageIndex
                 : fallbackIndex;
-            const regex = new RegExp(
-                `(?:<|&lt;)\\s*${this._escapeRegex(safeTag)}\\s*(?:>|&gt;)([\\s\\S]*?)(?:<|&lt;)\\s*\\/\\s*${this._escapeRegex(safeTag)}\\s*(?:>|&gt;)`,
-                'gi'
-            );
-
-            let match = null;
             let matched = false;
             let latestPayload = '';
             let transactionIndex = 0;
-            while ((match = regex.exec(text)) !== null) {
+            for (const block of findMofoTagBlocks(text, safeTag)) {
                 matched = true;
-                latestPayload = String(match[1] || '');
+                latestPayload = block.payload;
                 const parsedPatch = this._parsePayloadForItem(item, latestPayload, {});
                 nextState = this._applyParsedPatchToState(item, nextState, parsedPatch, {
                     messageIndex,
@@ -1749,12 +1754,6 @@ export class MofoData {
             const safeTag = this._normalizeTagName(item.tagName || item.name, item.name);
             if (!safeTag) return;
 
-            const regex = new RegExp(
-                `(?:<|&lt;)\\s*${this._escapeRegex(safeTag)}\\s*(?:>|&gt;)([\\s\\S]*?)(?:<|&lt;)\\s*\\/\\s*${this._escapeRegex(safeTag)}\\s*(?:>|&gt;)`,
-                'gi'
-            );
-
-            let match = null;
             let matched = false;
             let latestPayload = '';
             let transactionIndex = 0;
@@ -1765,9 +1764,9 @@ export class MofoData {
             );
             let nextState = this._clone(currentRuntime.state || {});
 
-            while ((match = regex.exec(sourceText)) !== null) {
+            for (const block of findMofoTagBlocks(sourceText, safeTag)) {
                 matched = true;
-                latestPayload = String(match[1] || '');
+                latestPayload = block.payload;
                 const parsedPatch = this._parsePayloadForItem(item, latestPayload, {});
                 nextState = this._applyParsedPatchToState(item, nextState, parsedPatch, {
                     ...meta,

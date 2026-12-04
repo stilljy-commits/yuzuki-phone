@@ -172,6 +172,17 @@ test('contact identity matching includes nickname, user remark, and every real-n
     assert.equal(chat.name, 'RainyDay');
 });
 
+test('single-chat header uses the shared remark-first contact display name', () => {
+    const source = fs.readFileSync(new URL('../apps/wechat/wechat-app.js', import.meta.url), 'utf8');
+    const headerStart = source.indexOf('const getHeaderTitle = () => {');
+    const headerEnd = source.indexOf('const getMusicListenIndicator = () => {', headerStart);
+    const headerSource = source.slice(headerStart, headerEnd);
+
+    assert.ok(headerStart >= 0 && headerEnd > headerStart);
+    assert.match(headerSource, /this\.wechatData\.getContactDisplayName\?\.\(currentContact\)/);
+    assert.doesNotMatch(headerSource, /String\(currentContact\?\.name \|\| this\.currentChat\.name/);
+});
+
 test('smart contact loading sends its override first as system and keeps rules last as user', async () => {
     const originalWindow = globalThis.window;
     const originalDocument = globalThis.document;
@@ -253,4 +264,47 @@ test('avatar pools never fall back across genders', () => {
 
     app._avatarPool.male = [];
     assert.deepEqual(app._getAvatarPoolByGender('male'), ['male-elder-1']);
+});
+
+test('character card avatar requires the entire real name and preserves uploaded avatars', () => {
+    const app = Object.create(WechatApp.prototype);
+    const contact = { id: 'orion', name: '星星', realName: 'Orion', avatar: '' };
+    const character = { name: 'Orion', avatar: 'Orion 卡.png' };
+    app.wechatData = {
+        getContacts: () => [contact],
+        getContactDisplayName: item => item.name,
+        storage: { getContext: () => ({ characters: [character], characterId: 0 }) }
+    };
+    app._avatarPool = { all: [] };
+    app._missingAvatarPaths = new Set();
+    app._ensureWechatAvatarPoolLoaded = () => {};
+    app._shouldApplyContactPoolAvatar = () => true;
+    app._resolveContactGenderByName = () => 'male';
+    app._resolveContactAvatarGroupByName = () => '';
+    app._resolveAutoAvatarForName = () => '/apps/wechat/avatars/male001.jpg';
+
+    const cardUrl = `/characters/${encodeURIComponent(character.avatar)}`;
+    assert.ok(app.renderAvatar('', '👤', '星星').includes(`src="${cardUrl}"`));
+    contact.avatar = '/apps/wechat/avatars/male001.jpg';
+    assert.ok(app.renderAvatar(contact.avatar, '👤', '星星').includes(`src="${cardUrl}"`));
+
+    contact.avatar = '/backgrounds/phone_contact_custom.png';
+    assert.equal(app._resolveCharacterCardAvatarForName('星星'), '');
+    assert.ok(app.renderAvatar(contact.avatar, '👤', '星星').includes(`src="${contact.avatar}"`));
+    contact.avatar = '';
+
+    for (const name of ['Orion、Alice', 'Orion Alice', 'orion', 'Ori']) {
+        character.name = name;
+        assert.equal(app._resolveCharacterCardAvatarForName('星星'), '');
+        assert.ok(app.renderAvatar('', '👤', '星星').includes('src="/apps/wechat/avatars/male001.jpg"'));
+    }
+    character.name = 'Orion';
+    contact.realName = 'Orion、Alice';
+    assert.equal(app._resolveCharacterCardAvatarForName('星星'), '');
+    contact.realName = 'Orion';
+    character.avatar = 'new.png';
+    assert.equal(app._resolveCharacterCardAvatarForName('星星'), '/characters/new.png');
+    assert.equal(contact.avatar, '');
+    character.avatar = '';
+    assert.equal(app._resolveCharacterCardAvatarForName('星星'), '');
 });

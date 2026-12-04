@@ -10,11 +10,13 @@
  * Copyright (c) yuzuki. All rights reserved.
  * ======================================================== */
 // 主屏幕
+import { getTavernUserAvatarCandidates, normalizeWechatUserAvatar } from '../apps/wechat/user-avatar.js';
 import { APPS, PHONE_CONFIG } from '../config/apps.js'; // 🔥🔥🔥 这一行必须改！
 
-const CARD_LAYOUT_CUSTOM_CSS_KEY = 'phone-card-layout-custom-css';
-const CARD_LAYOUT_CUSTOM_STYLE_ID = 'phone-card-layout-custom-css-style';
-const CARD_LAYOUT_GUARD_STYLE_ID = 'phone-card-layout-guard-css-style';
+const HOME_CSS_PRESETS_KEY = 'phone-home-css-presets';
+const HOME_CSS_ACTIVE_KEY = 'phone-home-css-active';
+const HOME_CUSTOM_STYLE_ID = 'phone-home-custom-css-style';
+const LEGACY_CARD_LAYOUT_KEYS = ['phone-home-layout', 'phone-card-layout-custom-css', 'phone-card-time-image'];
 
 export class HomeScreen {
     constructor(phoneShell, apps) {
@@ -29,12 +31,24 @@ export class HomeScreen {
         } else {
             this.wallpaper = PHONE_CONFIG.defaultWallpaper;
         }
+        void this._cleanupLegacyCardLayout();
     }
 
     // 🔥 新增：判断当前是否为主屏幕
     isHomeScreenVisible() {
         const homeScreenElement = this.phoneShell.screen?.querySelector('.home-screen');
-        return !!homeScreenElement;
+        if (!homeScreenElement) return false;
+        const layer = homeScreenElement.closest('.phone-view-layer');
+        return !layer || layer.classList.contains('phone-view-current');
+    }
+
+    // 外观变更只刷新正在显示的桌面；其他 APP 打开时留到主动返回桌面再更新。
+    refreshAppearance() {
+        if (!this.isHomeScreenVisible()) {
+            this._homeNeedsRefresh = true;
+            return;
+        }
+        this.render({ forceDomRefresh: true });
     }
     
     render(options = {}) {
@@ -50,16 +64,15 @@ export class HomeScreen {
             ? `background-image: url('${wallpaper}'); background-size: cover; background-position: center;`
             : '';
 
-        const homeLayout = this.getHomeLayout();
-        const hasCardCustomCss = homeLayout === 'cards' && !!this.getCardLayoutCustomCssText();
-        const cardCustomClass = hasCardCustomCss ? ' home-card-custom-css-active yzp-home-card-custom-css-active' : '';
-        this.preloadCardLayoutCustomCss();
+        const hasHomeCustomCss = !!this.getActiveHomeCssText();
+        const customClass = hasHomeCustomCss ? ' home-custom-css-active yzp-home-custom-css-active' : '';
+        this.preloadHomeCustomCss();
 
         const html = `
-            <div class="home-screen yzp-home-screen home-layout-${homeLayout} yzp-home-layout-${homeLayout}${cardCustomClass}"${renderKeyAttr}>
+            <div class="home-screen yzp-home-screen home-layout-icons yzp-home-layout-icons${customClass}"${renderKeyAttr}>
                 <div class="wallpaper" style="${wallpaperStyle}"></div>
 
-                ${homeLayout === 'cards' ? this.renderCardLayout() : this.renderIconLayout()}
+                ${this.renderIconLayout()}
 
                 <div class="dock yzp-home-dock">
                     ${this.renderDock()}
@@ -68,10 +81,15 @@ export class HomeScreen {
         `;
 
         this.phoneShell.setContent(html);
+        this._homeNeedsRefresh = false;
         this.bindEvents();
     }
 
     restore() {
+        if (this._homeNeedsRefresh) {
+            this.render({ forceDomRefresh: true });
+            return false;
+        }
         if (!this.phoneShell?.restoreView?.('home')) {
             this.render();
             return false;
@@ -84,10 +102,7 @@ export class HomeScreen {
         return true;
     }
 
-    getHomeLayout() {
-        const layout = String(window.VirtualPhone?.storage?.get('phone-home-layout') || 'icons');
-        return layout === 'cards' ? 'cards' : 'icons';
-    }
+    getHomeLayout() { return 'icons'; }
 
     _getWallpaperImage() {
         try {
@@ -98,72 +113,65 @@ export class HomeScreen {
         }
     }
 
-    getCardLayoutCustomCssText() {
-        return String(window.VirtualPhone?.storage?.get?.(CARD_LAYOUT_CUSTOM_CSS_KEY) || '').trim();
+    _getHomeCssPresets() {
+        const raw = window.VirtualPhone?.storage?.get?.(HOME_CSS_PRESETS_KEY);
+        let parsed = raw;
+        try { if (typeof raw === 'string') parsed = JSON.parse(raw); } catch (e) { parsed = []; }
+        if (!Array.isArray(parsed)) return [];
+        return parsed.map((item, index) => ({
+            id: String(item?.id || `home_css_${index}_${Date.now()}`),
+            name: String(item?.name || `桌面样式 ${index + 1}`).trim() || `桌面样式 ${index + 1}`,
+            css: String(item?.css || '')
+        }));
     }
 
-    applyCardLayoutCustomCss() {
-        const existing = document.getElementById(CARD_LAYOUT_CUSTOM_STYLE_ID);
-        existing?.remove();
-        const existingGuard = document.getElementById(CARD_LAYOUT_GUARD_STYLE_ID);
-        existingGuard?.remove();
+    getActiveHomeCssText() {
+        const presets = this._getHomeCssPresets();
+        const activeId = String(window.VirtualPhone?.storage?.get?.(HOME_CSS_ACTIVE_KEY) || '');
+        return String((presets.find(item => item.id === activeId) || presets[0])?.css || '').trim();
+    }
 
-        if (this.getHomeLayout() !== 'cards') return;
-        const cssText = this.getCardLayoutCustomCssText();
+    _cleanupLegacyCardLayout() {
+        const storage = window.VirtualPhone?.storage;
+        if (!storage) return;
+        LEGACY_CARD_LAYOUT_KEYS.forEach(key => { try { void storage.remove?.(key); } catch (e) {} });
+        document.getElementById('phone-card-layout-custom-css-style')?.remove();
+        document.getElementById('phone-card-layout-guard-css-style')?.remove();
+        document.querySelectorAll('style[data-scope="phone-card-layout"], style[data-scope="phone-card-layout-guard"]').forEach(style => style.remove());
+    }
+
+    applyHomeCustomCss() {
+        document.getElementById(HOME_CUSTOM_STYLE_ID)?.remove();
+        const cssText = this.getActiveHomeCssText();
         if (cssText) {
             const style = document.createElement('style');
-            style.id = CARD_LAYOUT_CUSTOM_STYLE_ID;
-            style.setAttribute('data-scope', 'phone-card-layout');
+            style.id = HOME_CUSTOM_STYLE_ID;
+            style.setAttribute('data-scope', 'phone-home-custom-css');
             style.textContent = cssText;
             (this.phoneShell?.screen || document.head).appendChild(style);
         }
-
-        this.applyCardLayoutGuardCss();
     }
 
-    preloadCardLayoutCustomCss() {
-        document.getElementById(CARD_LAYOUT_CUSTOM_STYLE_ID)?.remove();
-        document.getElementById(CARD_LAYOUT_GUARD_STYLE_ID)?.remove();
-        if (this.getHomeLayout() !== 'cards') return;
-
-        const cssText = this.getCardLayoutCustomCssText();
+    preloadHomeCustomCss() {
+        const existing = document.getElementById(HOME_CUSTOM_STYLE_ID);
+        const cssText = this.getActiveHomeCssText();
+        if (!cssText) {
+            existing?.remove();
+            return;
+        }
+        // 桌面刷新时保留相同样式节点，避免字体、背景和入场动画反复失效再应用。
+        if (existing) {
+            if (existing.textContent !== cssText) existing.textContent = cssText;
+            return;
+        }
         if (cssText) {
             const style = document.createElement('style');
-            style.id = CARD_LAYOUT_CUSTOM_STYLE_ID;
-            style.setAttribute('data-scope', 'phone-card-layout');
+            style.id = HOME_CUSTOM_STYLE_ID;
+            style.setAttribute('data-scope', 'phone-home-custom-css');
             style.setAttribute('data-owner', 'document-head');
             style.textContent = cssText;
             document.head.appendChild(style);
         }
-        this.applyCardLayoutGuardCss(document.head);
-    }
-
-    applyCardLayoutGuardCss(host = null) {
-        const style = document.createElement('style');
-        style.id = CARD_LAYOUT_GUARD_STYLE_ID;
-        style.setAttribute('data-scope', 'phone-card-layout-guard');
-        style.textContent = `
-            #phone-panel-content .phone-screen .home-layout-cards .dock {
-                position: absolute !important;
-                left: 50% !important;
-                right: auto !important;
-                top: auto !important;
-                width: auto !important;
-                max-width: calc(100% - 12%) !important;
-                height: auto !important;
-                transform: translateX(-50%) !important;
-                box-sizing: border-box !important;
-            }
-
-            @media (min-width: 501px) {
-                #phone-panel-content .phone-screen .home-layout-cards .dock {
-                    width: calc(100% - 12%) !important;
-                    bottom: 11.5% !important;
-                }
-            }
-
-        `;
-        (host || this.phoneShell?.screen || document.head).appendChild(style);
     }
 
     renderIconLayout() {
@@ -171,46 +179,13 @@ export class HomeScreen {
         return `
             <div class="home-time yzp-home-time${dateInfo.isAncient ? ' is-ancient' : ''}">
                 <div class="time-large yzp-home-time-large">${this.getCurrentTime()}</div>
-                <div class="date yzp-home-date">${this._escapeHtml(dateInfo.date)}${dateInfo.weekday ? ` ${this._escapeHtml(dateInfo.weekday)}` : ''}</div>
+                <div class="date yzp-home-date" data-home-date="${this._escapeHtml(dateInfo.date)}">${this._escapeHtml(dateInfo.date)}${dateInfo.weekday ? ` ${this._escapeHtml(dateInfo.weekday)}` : ''}</div>
+                <div class="yzp-home-css-data" data-home-data="clock" aria-hidden="true"></div>
             </div>
             <div class="app-grid yzp-home-app-grid">
                 ${this.apps.map(app => this.renderAppIcon(app)).join('')}
             </div>
         `;
-    }
-
-    renderCardLayout() {
-        const timeCardImage = this.getCardTimeImage();
-        const timeCardImageStyle = timeCardImage
-            ? ` style="background-image:url('${timeCardImage}');"`
-            : '';
-        const cardDate = this.getCurrentDateParts();
-        return `
-            <div class="home-dashboard yzp-home-dashboard">
-                <section class="home-time-card yzp-home-time-card yzp-home-floating-time${timeCardImage ? ' has-image' : ''}${cardDate.isAncient ? ' is-ancient' : ''}"${timeCardImageStyle}>
-                    <div class="home-time-info yzp-home-time-info">
-                        <div class="time-large yzp-home-time-large">${this.getCurrentTime()}</div>
-                        <div class="home-time-date yzp-home-time-date">
-                            <div class="date yzp-home-date">${this._escapeHtml(cardDate.date)}</div>
-                            <div class="home-time-weekday yzp-home-time-weekday"${cardDate.isAncient ? ' hidden' : ''}>${this._escapeHtml(cardDate.weekday)}</div>
-                        </div>
-                    </div>
-                </section>
-
-                <section class="home-app-cluster yzp-home-app-cluster">
-                    <div class="home-app-cluster-scroll yzp-home-app-cluster-scroll">
-                        ${this.renderClusterApps()}
-                    </div>
-                </section>
-                ${this.renderSocialCard()}
-                ${this.renderSettingsCard()}
-                ${this.renderMusicCard()}
-            </div>
-        `;
-    }
-
-    getCardTimeImage() {
-        return window.VirtualPhone?.storage?.get?.('phone-card-time-image') || null;
     }
 
     getAppById(appId) {
@@ -521,7 +496,7 @@ export class HomeScreen {
     }
     
     renderAppIcon(app) {
-        const badge = app.badge > 0 ? `<span class="app-badge">${app.badge}</span>` : '';
+        const badge = this.renderAppBadge(app);
         const iconImage = this._getAppIconImage(app);
         
         const iconStyle = '';
@@ -539,11 +514,206 @@ export class HomeScreen {
                 </div>
                 ${badge}
                 <div class="app-name yzp-home-app-name">${this._escapeHtml(this._getAppDisplayName(app))}</div>
+                ${app.id === 'calendar' || app.id === 'honey' ? `<div class="yzp-home-css-data" data-home-data="${app.id}" aria-hidden="true"></div>` : ''}
             </div>
         `;
     }
+
+    // Optional, presentation-only data for custom desktop CSS; no app storage is read or written.
+    getHomeCalendarDays() {
+        const tm = window.VirtualPhone?.timeManager;
+        const info = tm?.getCurrentStoryTime?.() || tm?.getCurrentTime?.() || this._getCurrentPhoneTimeInfo();
+        const match = String(info?.date || '').match(/(\d{1,6})[-\/年]\s*(\d{1,2})[-\/月]\s*(\d{1,2})\s*日?/);
+        if (!match) return [];
+        const [year, month, day] = match.slice(1).map(Number);
+        const date = new Date(0);
+        date.setUTCFullYear(year, month - 1, day);
+        date.setUTCHours(12, 0, 0, 0);
+        if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day) return [];
+        const weekday = date.getUTCDay();
+        return Array.from({ length: 7 }, (_, index) => {
+            const value = new Date(date);
+            value.setUTCDate(day - weekday + index);
+            return { year: value.getUTCFullYear(), month: value.getUTCMonth() + 1,
+                day: value.getUTCDate(), weekday: '日一二三四五六'[index], current: index === weekday };
+        });
+    }
+
+    getHomeCardAvatars({ personas } = {}) {
+        const context = window.VirtualPhone?.storage?.getContext?.() || window.SillyTavern?.getContext?.() || {};
+        const avatarUrl = (value, directory) => {
+            const text = String(value || '').trim();
+            if (!text || text === 'none') return '';
+            return /^(?:https?:|blob:|\/)/i.test(text) ? text : `/${directory}/${encodeURIComponent(text)}`;
+        };
+        const userCandidates = getTavernUserAvatarCandidates({ personas, context });
+        const contextAvatar = normalizeWechatUserAvatar(avatarUrl(context.user_avatar || context.userAvatar, 'User Avatars'));
+        const userAvatar = userCandidates[0] || contextAvatar;
+        const characterId = context.characterId;
+        const character = !context.groupId && characterId !== undefined && characterId !== null && characterId !== ''
+            ? context.characters?.[characterId] : null;
+        return {
+            user: userAvatar,
+            char: avatarUrl(character?.avatar, 'characters'),
+            userName: String(context.name1 || 'User'),
+            charName: String(character?.name || context.name2 || 'Char')
+        };
+    }
+
+    _pickHomeClockKaomoji() {
+        const choices = ['(｡･ω･｡)', '(≧▽≦)', '(๑˃ᴗ˂๑)', '(´꒳`)', '(*´▽`*)'];
+        const available = choices.filter(face => face !== this._homeClockKaomoji);
+        this._homeClockKaomoji = available[Math.floor(Math.random() * available.length)];
+        return this._homeClockKaomoji;
+    }
+
+    updateHomeCssData() {
+        const root = this.phoneShell?.screen?.querySelector('.home-screen');
+        if (!root) return;
+        const calendar = root.querySelector('[data-home-data="calendar"]');
+        if (calendar) {
+            const days = this.getHomeCalendarDays();
+            const html = days.length ? days.map(day => `<span class="yzp-home-calendar-day${day.current ? ' is-current' : ''}" data-date="${day.year}-${String(day.month).padStart(2, '0')}-${String(day.day).padStart(2, '0')}"><span class="yzp-home-calendar-weekday">${day.weekday}</span><span class="yzp-home-calendar-number">${day.day}</span></span>`).join('')
+                : '<span class="yzp-home-calendar-fallback">打开日历 · 查看日程</span>';
+            if (calendar._yzpDataHtml !== html) { calendar.innerHTML = html; calendar._yzpDataHtml = html; }
+        }
+        const clock = root.querySelector('[data-home-data="clock"]');
+        const honey = root.querySelector('[data-home-data="honey"]');
+        const avatars = clock || honey ? this.getHomeCardAvatars() : null;
+        if (clock) {
+            const image = avatars.char || avatars.user;
+            const face = this._homeClockKaomoji || this._pickHomeClockKaomoji();
+            const html = `<span class="yzp-home-clock-portrait"><span class="yzp-home-clock-avatar">${image
+                ? `<img src="${this._escapeHtml(image)}" alt="" draggable="false">`
+                : '<span class="yzp-home-clock-placeholder">C</span>'}</span><span class="yzp-home-clock-bubble">${this._escapeHtml(face)}</span></span><span class="yzp-home-clock-decoration">ﾉ &gt; . &lt; マ ☆!!</span>`;
+            if (clock._yzpDataHtml !== html) { clock.innerHTML = html; clock._yzpDataHtml = html; }
+        }
+        if (honey) {
+            const avatar = role => `<span class="yzp-home-pair-avatar yzp-home-pair-${role}">${avatars[role]
+                ? `<img src="${this._escapeHtml(avatars[role])}" alt="${this._escapeHtml(avatars[`${role}Name`])}" draggable="false">`
+                : `<span class="yzp-home-pair-placeholder">${role === 'user' ? 'U' : 'C'}</span>`}</span>`;
+            const html = `${avatar('user')}<span class="yzp-home-pair-heart">♥</span>${avatar('char')}`;
+            if (honey._yzpDataHtml !== html) { honey.innerHTML = html; honey._yzpDataHtml = html; }
+        }
+    }
+
+    _getAppIconVisibleBounds(image) {
+        const full = { left: 0, top: 0, right: 1, bottom: 1 };
+        if (!image?.naturalWidth || !image?.naturalHeight) return full;
+        const source = image.currentSrc || image.src;
+        this._appIconBoundsCache ||= new Map();
+        if (this._appIconBoundsCache.has(source)) return this._appIconBoundsCache.get(source);
+
+        let bounds = full;
+        try {
+            const scale = Math.min(1, 256 / Math.max(image.naturalWidth, image.naturalHeight));
+            const canvas = document.createElement('canvas');
+            canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
+            canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+            const context = canvas.getContext('2d', { willReadFrequently: true });
+            context.drawImage(image, 0, 0, canvas.width, canvas.height);
+            const { data } = context.getImageData(0, 0, canvas.width, canvas.height);
+            let left = canvas.width, top = canvas.height, right = -1, bottom = -1;
+            for (let y = 0; y < canvas.height; y++) {
+                for (let x = 0; x < canvas.width; x++) {
+                    if (data[(y * canvas.width + x) * 4 + 3] <= 16) continue;
+                    left = Math.min(left, x);
+                    top = Math.min(top, y);
+                    right = Math.max(right, x);
+                    bottom = Math.max(bottom, y);
+                }
+            }
+            if (right >= left && bottom >= top) {
+                bounds = { left: left / canvas.width, top: top / canvas.height,
+                    right: (right + 1) / canvas.width, bottom: (bottom + 1) / canvas.height };
+            }
+        } catch (e) {
+            // 无法读取跨域图片时按图片框定位，仍能跟随 CSS 尺寸变化。
+        }
+        if (this._appIconBoundsCache.size >= 64) {
+            this._appIconBoundsCache.delete(this._appIconBoundsCache.keys().next().value);
+        }
+        this._appIconBoundsCache.set(source, bounds);
+        return bounds;
+    }
+
+    _syncAppBadgeLayout() {
+        const root = this.phoneShell?.screen?.querySelector?.('.home-screen');
+        if (!root) return;
+        root.querySelectorAll('.yzp-home-app-grid > .yzp-home-app-icon').forEach(element => {
+            const badge = element.querySelector(':scope > .app-badge');
+            const icon = element.querySelector('.yzp-home-app-icon-bg');
+            if (!badge || !icon) return;
+            const box = element.getBoundingClientRect();
+            const iconBox = icon.getBoundingClientRect();
+            if (!box.width || !box.height || !element.offsetWidth || !element.offsetHeight) return;
+            let left = iconBox.left, top = iconBox.top, right = iconBox.right, bottom = iconBox.bottom;
+            const image = icon.querySelector('img');
+            if (image?.naturalWidth && image?.naturalHeight) {
+                const bounds = this._getAppIconVisibleBounds(image);
+                const rect = image.getBoundingClientRect();
+                const style = getComputedStyle(image);
+                const contain = Math.min(rect.width / image.naturalWidth, rect.height / image.naturalHeight);
+                const fit = style.objectFit;
+                let width = rect.width, height = rect.height;
+                if (fit === 'contain' || fit === 'cover' || fit === 'scale-down') {
+                    const scale = fit === 'cover'
+                        ? Math.max(rect.width / image.naturalWidth, rect.height / image.naturalHeight)
+                        : fit === 'scale-down' ? Math.min(1, contain) : contain;
+                    width = image.naturalWidth * scale;
+                    height = image.naturalHeight * scale;
+                } else if (fit === 'none') {
+                    width = image.naturalWidth;
+                    height = image.naturalHeight;
+                }
+                const positions = style.objectPosition.split(/\s+/);
+                const position = value => value?.endsWith('%') ? parseFloat(value) / 100 : .5;
+                const x = rect.left + (rect.width - width) * position(positions[0]);
+                const y = rect.top + (rect.height - height) * position(positions[1]);
+                left = Math.max(iconBox.left, rect.left, x + width * bounds.left);
+                top = Math.max(iconBox.top, rect.top, y + height * bounds.top);
+                right = Math.min(iconBox.right, rect.right, x + width * bounds.right);
+                bottom = Math.min(iconBox.bottom, rect.bottom, y + height * bounds.bottom);
+            }
+            if (right <= left || bottom <= top) return;
+            // 换算回桌面的布局坐标，兼容整个手机被缩放的情况。
+            const scaleX = box.width / element.offsetWidth;
+            const scaleY = box.height / element.offsetHeight;
+            const size = Math.min(18, Math.max(9, Math.min((right - left) / scaleX, (bottom - top) / scaleY) * .34));
+            badge.classList.add('yzp-home-app-badge', 'yzp-home-badge-positioned');
+            badge.style.setProperty('--yzp-home-badge-size', `${size}px`);
+            // 图标铺满格子时把气泡稍向内收，避免首排被滚动窗口裁掉。
+            const badgeWidth = badge.getBoundingClientRect().width / scaleX || size;
+            const x = Math.max(badgeWidth / 2, Math.min(element.offsetWidth - badgeWidth / 2, (right - box.left) / scaleX - size * .1));
+            const y = Math.max(size / 2, (top - box.top) / scaleY + size * .1);
+            badge.style.setProperty('--yzp-home-badge-left', `${x}px`);
+            badge.style.setProperty('--yzp-home-badge-top', `${y}px`);
+        });
+    }
+
+    _bindAppBadgeLayout() {
+        this._appBadgeResizeObserver?.disconnect();
+        const root = this.phoneShell?.screen?.querySelector?.('.home-screen');
+        if (!root) return;
+        this._appBadgeImageListeners ||= new WeakSet();
+        if (typeof ResizeObserver === 'function') {
+            this._appBadgeResizeObserver ||= new ResizeObserver(() => this._syncAppBadgeLayout());
+            root.querySelectorAll('.yzp-home-app-grid > .yzp-home-app-icon, .yzp-home-app-icon-bg, .yzp-home-custom-icon-img')
+                .forEach(element => this._appBadgeResizeObserver.observe(element));
+        }
+        root.querySelectorAll('.yzp-home-app-icon-bg img').forEach(image => {
+            if (this._appBadgeImageListeners.has(image)) return;
+            this._appBadgeImageListeners.add(image);
+            image.addEventListener('load', () => this._syncAppBadgeLayout());
+            image.addEventListener('error', () => this._syncAppBadgeLayout());
+        });
+        this._syncAppBadgeLayout();
+    }
     
     bindEvents() {
+        this._pickHomeClockKaomoji();
+        this.updateHomeCssData();
+        this._bindAppBadgeLayout();
         const icons = this.phoneShell.screen.querySelectorAll('.yzp-home-app-action, .yzp-home-dock-app, .app-icon, .dock-app');
         icons.forEach(icon => {
             const releaseGuardForNewPress = () => {
@@ -563,7 +733,7 @@ export class HomeScreen {
         if (!this._wallpaperEventBound) {
             this._wallpaperEventBound = true;
             window.addEventListener('phone:updateWallpaper', (e) => {
-                this.render({ forceDomRefresh: true });
+                this.refreshAppearance();
             });
         }
 
@@ -571,14 +741,15 @@ export class HomeScreen {
         if (!this._appIconEventBound) {
             this._appIconEventBound = true;
             window.addEventListener('phone:updateAppIcon', () => {
-                this.render({ forceDomRefresh: true });
+                this.refreshAppearance();
             });
         }
 
-        if (!this._cardLayoutCssEventBound) {
-            this._cardLayoutCssEventBound = true;
-            window.addEventListener('phone:updateCardLayoutCss', () => {
-                this.applyCardLayoutCustomCss();
+        if (!this._homeCssEventBound) {
+            this._homeCssEventBound = true;
+            window.addEventListener('phone:updateHomeCss', () => {
+                this.applyHomeCustomCss();
+                this.refreshAppearance();
             });
         }
 
@@ -720,6 +891,7 @@ export class HomeScreen {
         });
         root.querySelectorAll('.home-time > .date, .yzp-home-time > .yzp-home-date').forEach(el => {
             el.textContent = currentDate;
+            el.setAttribute('data-home-date', cardDate.date);
         });
         root.querySelectorAll('.home-time-date .date, .yzp-home-time-date .yzp-home-date').forEach(el => {
             el.textContent = cardDate.date;
@@ -728,6 +900,8 @@ export class HomeScreen {
             el.textContent = cardDate.weekday;
             el.hidden = cardDate.isAncient;
         });
+
+        this.updateHomeCssData();
 
         return true;
     }
@@ -762,13 +936,12 @@ export class HomeScreen {
 
             if (!badge) {
                 badge = document.createElement('span');
-                badge.className = root.classList.contains('home-layout-cards')
-                    ? 'app-badge yzp-home-app-badge'
-                    : 'app-badge';
+                badge.className = 'app-badge yzp-home-app-badge';
                 element.appendChild(badge);
             }
             badge.textContent = String(badgeCount);
         });
+        this._syncAppBadgeLayout();
         return true;
     }
 

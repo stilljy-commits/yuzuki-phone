@@ -8,6 +8,45 @@ const { AlbumData } = await import(dataModuleUrl);
 const promptManagerSource = fs.readFileSync(new URL('../config/prompt-manager.js', import.meta.url), 'utf8');
 const { PromptManager } = await import('../config/prompt-manager.js');
 
+test('story quick presets persist the same settings consumed by phone image generation', async () => {
+    const { AlbumApp } = await import('../apps/album/album-app.js');
+    const values = new Map([
+        ['phone-image-prompt-presets-by-app', JSON.stringify({ story: [{ id: 'ink', name: 'Ink', fixedPrompt: 'ink art', fixedPromptEnd: 'paper', negativePrompt: 'photo', storyWidth: 1024, storyHeight: 1536, steps: 30, scale: 5, seed: 0, novelaiModel: 'nai-diffusion-4-5-full' }] })],
+        ['phone-image-openai-presets-by-app', JSON.stringify({ story: [{ id: 'oil', name: 'Oil', fixedPrompt: 'oil painting', openaiModel: 'gpt-image-2', openaiQuality: 'high' }] })]
+    ]);
+    const app = Object.create(AlbumApp.prototype);
+    app.storage = { get: key => values.get(key), async set(key, value) { values.set(key, value); } };
+    app.getCurrentStoryImageProvider = () => 'novelai';
+    assert.equal(await app.switchStoryImagePreset('missing'), false);
+    assert.equal(await app.switchStoryImagePreset('ink'), true);
+    assert.equal(app.getStoryImagePresets().activeId, 'ink');
+    assert.equal(values.get('phone-image-story-fixed-prompt'), 'ink art');
+    assert.equal(values.get('phone-image-story-fixed-prompt-end'), 'paper');
+    assert.equal(values.get('phone-image-story-width'), 1024);
+    assert.equal(values.get('phone-image-seed'), 0);
+    assert.equal(values.get('phone-image-novelai-model'), 'nai-diffusion-4-5-full');
+    app.getCurrentStoryImageProvider = () => 'openai';
+    assert.equal(await app.switchStoryImagePreset('oil'), true);
+    assert.equal(app.getStoryImagePresets().activeId, 'oil');
+    assert.equal(values.get('phone-image-openai-story-fixed-prompt'), 'oil painting');
+    assert.equal(values.get('phone-image-openai-story-prompt-draft-initialized'), true);
+    assert.equal(values.get('phone-image-openai-quality'), 'high');
+    assert.equal(values.get('phone-image-story-active-prompt-preset'), 'ink');
+});
+
+test('story image floor pill opens a hidden front-side preset picker', () => {
+    const overlaySource = fs.readFileSync(new URL('../apps/album/story-image-overlay.js', import.meta.url), 'utf8');
+    const cssSource = fs.readFileSync(new URL('../apps/album/album.css', import.meta.url), 'utf8');
+
+    assert.match(overlaySource, /class="phone-story-image-preset-picker"/);
+    assert.match(overlaySource, /class="phone-story-image-floor-label"[^>]*title="点击切换正文生图预设"/);
+    assert.match(overlaySource, /role="menuitemradio" aria-checked="\$\{isActive\}"/);
+    assert.match(overlaySource, /classList\.contains\('is-active'\)/);
+    assert.match(overlaySource, /await this\.app\.switchStoryImagePreset\(presetId\)/);
+    assert.match(cssSource, /\.phone-story-image-preset-picker:not\(\[open\]\) \.phone-story-image-preset-popover\s*\{[^}]*display:\s*none/s);
+    assert.match(cssSource, /\.phone-story-image-preset-options\s*\{[^}]*touch-action:\s*pan-y[^}]*overscroll-behavior:\s*contain/s);
+});
+
 function createFixture() {
     let saveCount = 0;
     const context = {
@@ -439,6 +478,10 @@ test('floating double-click opens the standalone story image card without openin
     assert.match(overlaySource, /getCurrentStoryImageProvider/);
     assert.match(overlaySource, /currentProvider[\s\S]*floor\.provider/);
     assert.match(overlaySource, /生成 Tags/);
+    assert.match(overlaySource, /停止生成 Tags/);
+    assert.match(overlaySource, /cancelStoryTagGeneration\(floor\.floor\)/);
+    assert.match(appSource, /storyTagAbortControllers = new Map\(\)/);
+    assert.match(cssSource, /\.phone-story-image-action\.is-tag\.is-cancel/);
     assert.match(overlaySource, /fa-pencil/);
     assert.match(overlaySource, /phone-story-image-flip/);
     assert.match(overlaySource, /fa-rotate/);
@@ -452,6 +495,8 @@ test('floating double-click opens the standalone story image card without openin
     assert.match(overlaySource, /scheduleStageFit\(\)/);
     assert.match(overlaySource, /window\.visualViewport\?\.height/);
     assert.match(overlaySource, /stopHostTouchGesture/);
+    assert.match(overlaySource, /getConfig\?\.\(\{ app: 'story' \}\)/);
+    assert.match(overlaySource, /--phone-story-image-empty-width/);
     assert.match(overlaySource, /--phone-story-image-empty-height/);
     assert.match(overlaySource, /outerHeight\(card\.querySelector\('\.phone-story-image-actions'\)\)/);
     assert.doesNotMatch(overlaySource, /viewportHeight \* 0\.64/);
@@ -651,7 +696,11 @@ test('story image card uses the natural image ratio without black side backgroun
     const viewSource = fs.readFileSync(new URL('../apps/album/album-view.js', import.meta.url), 'utf8');
 
     assert.match(cssSource, /\.phone-story-image-stage\.has-loaded-image/);
-    assert.match(cssSource, /\.phone-story-image-stage\.has-fitted-empty\s*\{[^}]*height:\s*var\(--phone-story-image-empty-height\)/s);
+    assert.match(cssSource, /\.phone-story-image-stage\.has-fitted-empty\s*\{[^}]*width:\s*min\(100%, var\(--phone-story-image-empty-width\)\)[^}]*height:\s*var\(--phone-story-image-empty-height\)/s);
+    assert.match(
+        fs.readFileSync(new URL('../apps/album/story-image-overlay.js', import.meta.url), 'utf8'),
+        /configuredWidth = 832[\s\S]*configuredHeight = 1216[\s\S]*const ratio = configuredWidth \/ configuredHeight/
+    );
     assert.match(cssSource, /--phone-story-image-fitted-width/);
     assert.match(cssSource, /\.phone-story-image-front\.has-image\s*\{[^}]*background:\s*transparent/s);
     assert.doesNotMatch(cssSource, /\.phone-story-image-front img\s*\{[^}]*background:\s*#171a1e/s);
@@ -709,9 +758,125 @@ test('story image overlay exposes a mobile-safe download action with the origina
     assert.match(overlaySource, /phoneShell\?\.downloadImage === 'function'/);
     assert.match(overlaySource, /phoneShell\?\._downloadImageFromViewer/);
     assert.match(overlaySource, /import\('\/scripts\/file-export\.js'\)/);
-    assert.match(overlaySource, /fileExport\.downloadBlobWithRuntime\(blob, fileName/);
+    assert.match(overlaySource, /fileExport\.deliverBlob\(blob, fileName\)/);
     assert.match(cssSource, /#phone-story-image-overlay-root \.phone-story-image-download/);
     assert.match(shellSource, /async downloadImage\(imageUrl, filename = 'phone-image'\)/);
+});
+
+test('story image overlay forwards local images through the optional Duang public API', async t => {
+    const windowDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'window');
+    t.after(() => {
+        if (windowDescriptor) Object.defineProperty(globalThis, 'window', windowDescriptor);
+        else delete globalThis.window;
+    });
+    const calls = [];
+    Object.defineProperty(globalThis, 'window', {
+        configurable: true,
+        writable: true,
+        value: {
+            DuangDuang: {
+                async openImage(...args) {
+                    calls.push(args);
+                    return true;
+                }
+            }
+        }
+    });
+    const { StoryImageOverlay } = await import(`../apps/album/story-image-overlay.js?test=duang-api-${Date.now()}`);
+    const overlay = new StoryImageOverlay({ albumData: { getStoryFloors: () => [] } });
+
+    assert.equal(await overlay.openStoryImageInDuang({ floor: 12, imageUrl: '/backgrounds/phone_story.png' }), true);
+    assert.deepEqual(calls, [[
+        '/backgrounds/phone_story.png',
+        { alt: '第12楼正文生图', source: 'yuzuki-phone' }
+    ]]);
+
+    delete globalThis.window.DuangDuang;
+    assert.equal(await overlay.openStoryImageInDuang({ floor: 12, imageUrl: '/backgrounds/phone_story.png' }), false);
+});
+
+test('TT media downloads use host delivery and distinguish success, cancellation and failure', async t => {
+    const source = fs.readFileSync(new URL('../apps/album/story-image-overlay.js', import.meta.url), 'utf8');
+    const nativeModule = `data:text/javascript;base64,${Buffer.from(
+        'export async function deliverBlob(blob, fileName) { return window.deliver(blob, fileName); }'
+    ).toString('base64')}`;
+    const testSource = source.replace("import('/scripts/file-export.js')", `import('${nativeModule}')`);
+    const { StoryImageOverlay } = await import(`data:text/javascript;base64,${Buffer.from(testSource).toString('base64')}`);
+    const notifications = [];
+    const calls = [];
+    const blob = new Blob(['image bytes'], { type: 'image/webp' });
+    let delivery = { delivered: true };
+    t.mock.method(globalThis, 'fetch', async (url, options) => {
+        calls.push([url, options]);
+        return { ok: true, blob: async () => blob };
+    });
+    const windowDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'window');
+    t.after(() => {
+        if (windowDescriptor) Object.defineProperty(globalThis, 'window', windowDescriptor);
+        else delete globalThis.window;
+    });
+    globalThis.window = {
+        __TAURITAVERN__: { invoke: { safeInvoke() {} } },
+        async deliver(actualBlob, fileName) {
+            assert.equal(actualBlob, blob);
+            assert.equal(fileName, 'picture.webp');
+            if (delivery instanceof Error) throw delivery;
+            return delivery;
+        }
+    };
+    const overlay = new StoryImageOverlay({
+        _showStoryNotification: (...args) => notifications.push(args),
+        phoneShell: { downloadImage() { assert.fail('TT must use native delivery'); } }
+    });
+    assert.equal(overlay.isTauriRuntime(), true);
+    assert.deepEqual(await overlay.downloadMediaFile('/backgrounds/picture.webp', 'picture.webp'), { delivered: true });
+    assert.deepEqual(calls[0], ['/backgrounds/picture.webp', { credentials: 'include', cache: 'no-store' }]);
+    assert.equal(notifications.length, 1);
+    await overlay.downloadMediaFile('/backgrounds/picture.webp', 'picture.webp', { notify: false });
+    delivery = { delivered: false };
+    assert.deepEqual(await overlay.downloadMediaFile('/backgrounds/picture.webp', 'picture.webp'), { delivered: false });
+    delivery = new Error('native write failed');
+    await assert.rejects(overlay.downloadMediaFile('/backgrounds/picture.webp', 'picture.webp'), /native write failed/);
+    t.mock.method(globalThis, 'fetch', async () => ({ ok: false, status: 404 }));
+    await assert.rejects(overlay.downloadMediaFile('/backgrounds/missing.webp', 'picture.webp'), /HTTP 404/);
+    assert.equal(notifications.length, 1);
+});
+
+test('album batch download stops on native cancellation and restores the controls', async t => {
+    const { AlbumView } = await import('../apps/album/album-view.js');
+    const calls = [];
+    const notifications = [];
+    const view = new AlbumView({
+        storyImageOverlay: {
+            async downloadMediaFile(src) {
+                calls.push(src);
+                return { delivered: calls.length === 1 };
+            }
+        },
+        phoneShell: { showNotification: (...args) => notifications.push(args) }
+    });
+    view.images = ['a', 'b', 'c'].map(path => ({ path, src: `/${path}.png`, filename: `${path}.png` }));
+    view.selectedPaths = new Set(['a', 'b', 'c']);
+    const button = { disabled: false };
+    let refreshed = false;
+    view.refreshSelectionUI = () => {
+        refreshed = true;
+        button.disabled = false;
+    };
+    const documentDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'document');
+    t.after(() => {
+        if (documentDescriptor) Object.defineProperty(globalThis, 'document', documentDescriptor);
+        else delete globalThis.document;
+    });
+    globalThis.document = {
+        querySelector: selector => selector === '#album-download-selected' ? button : null
+    };
+    await view.downloadSelectedImages();
+    assert.deepEqual(calls, ['/a.png', '/b.png']);
+    assert.deepEqual(notifications, [['相册', '已下载 1 项，已取消后续下载', 'ℹ️']]);
+    assert.equal(view.isBulkDownloading, false);
+    assert.equal(refreshed, true);
+    assert.equal(button.disabled, false);
 });
 
 test('story image actions share a bottom-right menu that opens upward', () => {
@@ -724,6 +889,9 @@ test('story image actions share a bottom-right menu that opens upward', () => {
     assert.doesNotMatch(menuMarkup, /返回图片/);
     assert.match(menuMarkup, /phone-story-image-delete/);
     assert.match(menuMarkup, /phone-story-image-download/);
+    assert.match(menuMarkup, /canOpenInDuang \? '<button type="button" class="phone-story-image-duang"/);
+    assert.match(overlaySource, /await this\.openStoryImageInDuang\(floor\)/);
+    assert.match(cssSource, /#phone-story-image-overlay-root \.phone-story-image-duang/);
     assert.match(overlaySource, /showTagBack \? `[\s\S]*?phone-story-image-return/);
     assert.match(overlaySource, /phone-story-image-return'[\s\S]*?showImageFront\(floor\.floor\)[\s\S]*?this\.render\(\)/);
     assert.match(cssSource, /\.phone-story-image-menu\s*\{[^}]*bottom:\s*10px[^}]*right:\s*10px/s);
@@ -871,7 +1039,7 @@ test('story tag generation uses the phone LLM API and stores returned tags', asy
         await app.generateStoryTags(7);
 
         assert.equal(callOptions.appId, 'story');
-        assert.equal(callOptions.stream, false);
+        assert.equal(callOptions.stream, undefined, 'story tags should inherit the active API stream setting');
         assert.equal(worldbookAppKey, 'story');
         assert.deepEqual(requestMessages.map(item => item.name || item.role), [
             'SYSTEM (正文生图破限词)',
@@ -898,6 +1066,70 @@ test('story tag generation uses the phone LLM API and stores returned tags', asy
         else globalThis.window = originalWindow;
         if (originalDocument === undefined) delete globalThis.document;
         else globalThis.document = originalDocument;
+    }
+});
+
+test('story tag generation can be cancelled without saving returned tags', async () => {
+    const { AlbumApp } = await import('../apps/album/album-app.js');
+    const app = Object.create(AlbumApp.prototype);
+    const message = { is_user: false, mes: 'A rainy scene.', extra: {} };
+    let requestSignal = null;
+    let saveCount = 0;
+
+    app.storyTagBusyFloors = new Set();
+    app.storyTagAbortControllers = new Map();
+    app.storyImageBusyFloors = new Set();
+    app.storyImageOverlay = {
+        clearTagDraft() {},
+        showTagBack() {},
+        refresh() {}
+    };
+    app.albumData = {
+        getStoryTagSource: () => ({
+            floor: 7,
+            message,
+            messageText: 'A rainy scene.',
+            previousUserText: '',
+            userName: 'User',
+            characterName: 'Character'
+        }),
+        getStoryFloor: () => ({ floor: 7, message }),
+        async setStoryFloorTags() { saveCount += 1; }
+    };
+    app._buildStoryTagMessages = async () => [{ role: 'user', content: 'Generate tags.' }];
+
+    const previousWindow = globalThis.window;
+    globalThis.window = {
+        VirtualPhone: {
+            apiManager: {
+                callAI(_messages, options) {
+                    requestSignal = options.signal;
+                    return new Promise(resolve => {
+                        options.signal.addEventListener('abort', () => {
+                            resolve({ success: true, summary: 'rain, window' });
+                        }, { once: true });
+                    });
+                }
+            }
+        }
+    };
+
+    try {
+        const pending = app.generateStoryTags(7);
+        await Promise.resolve();
+        assert.equal(app.isStoryTagBusy(7), true);
+        assert.equal(app.cancelStoryTagGeneration(7), true);
+        assert.equal(requestSignal?.aborted, true);
+
+        const result = await pending;
+        assert.equal(result.success, false);
+        assert.equal(result.aborted, true);
+        assert.equal(saveCount, 0);
+        assert.equal(app.isStoryTagBusy(7), false);
+        assert.equal(app.storyTagAbortControllers.has(7), false);
+    } finally {
+        if (previousWindow === undefined) delete globalThis.window;
+        else globalThis.window = previousWindow;
     }
 });
 
@@ -1041,13 +1273,102 @@ test('story image generation uses the story provider route, uploads the result, 
     }
 });
 
+test('story image persistence repairs empty and generic MIME types from plugin blob URLs', async () => {
+    const originalWindow = globalThis.window;
+    const originalFetch = globalThis.fetch;
+    const { AlbumApp } = await import(`../apps/album/album-app.js?test=plugin-blob-${Date.now()}`);
+    const app = Object.create(AlbumApp.prototype);
+    const pngBytes = Uint8Array.from([
+        0x89, 0x50, 0x4e, 0x47,
+        0x0d, 0x0a, 0x1a, 0x0a
+    ]);
+    const uploaded = [];
 
-test('story fixed-character variables resolve to WeChat tags before the provider route', async () => {
+    globalThis.window = {
+        VirtualPhone: {
+            imageManager: {
+                async uploadBlob(blob, prefix, options) {
+                    uploaded.push({ blob, prefix, options });
+                    return `/backgrounds/phone_${prefix}.png`;
+                }
+            }
+        }
+    };
+
+    try {
+        for (const contentType of ['', 'application/octet-stream']) {
+            globalThis.fetch = async () => new Response(pngBytes, {
+                status: 200,
+                headers: contentType ? { 'Content-Type': contentType } : undefined
+            });
+
+            const signal = new AbortController().signal;
+            const storedUrl = await app._persistStoryGeneratedImage(
+                `blob:http://127.0.0.1:8000/${contentType || 'empty'}`,
+                7,
+                { signal }
+            );
+
+            assert.match(storedUrl, /^\/backgrounds\/phone_story_image_7_/);
+            const current = uploaded.at(-1);
+            assert.equal(current.blob.type, 'image/png');
+            assert.equal(current.blob.size, pngBytes.length);
+            assert.deepEqual(current.options, {
+                skipExistenceCheck: true,
+                signal
+            });
+        }
+        assert.equal(uploaded.length, 2);
+    } finally {
+        globalThis.fetch = originalFetch;
+        if (originalWindow === undefined) delete globalThis.window;
+        else globalThis.window = originalWindow;
+    }
+});
+
+test('story image persistence rejects successful HTML responses instead of uploading them', async () => {
+    const originalWindow = globalThis.window;
+    const originalFetch = globalThis.fetch;
+    const { AlbumApp } = await import(`../apps/album/album-app.js?test=html-image-${Date.now()}`);
+    const app = Object.create(AlbumApp.prototype);
+    let uploadCount = 0;
+
+    globalThis.window = {
+        VirtualPhone: {
+            imageManager: {
+                async uploadBlob() {
+                    uploadCount += 1;
+                    return '/backgrounds/phone_should_not_exist.png';
+                }
+            }
+        }
+    };
+    globalThis.fetch = async () => new Response('<!doctype html><title>expired image</title>', {
+        status: 200,
+        headers: { 'Content-Type': 'text/html; charset=utf-8' }
+    });
+
+    try {
+        await assert.rejects(
+            app._persistStoryGeneratedImage('https://images.example/expired', 7),
+            /不是有效图片（Content-Type: text\/html）/
+        );
+        assert.equal(uploadCount, 0);
+    } finally {
+        globalThis.fetch = originalFetch;
+        if (originalWindow === undefined) delete globalThis.window;
+        else globalThis.window = originalWindow;
+    }
+});
+
+
+test('story fixed-character tags expand before editing and saved edits reach the provider unchanged', async () => {
     const originalWindow = globalThis.window;
     const originalDocument = globalThis.document;
     const message = { is_user: false, mes: 'Two people meet.', extra: {} };
     let providerPrompt = '';
     let attached = null;
+    let savedTags = '';
     globalThis.window = {
         addEventListener() {},
         VirtualPhone: {
@@ -1107,14 +1428,16 @@ test('story fixed-character variables resolve to WeChat tags before the provider
         assert.match(fixedCharacterList, /\{\{程昕晚\}\}/);
         assert.doesNotMatch(fixedCharacterList, /\{\{晚晚\}\}|\{\{user\}\}/);
         assert.doesNotMatch(fixedCharacterList, /black hair|blue eyes/);
+        assert.doesNotMatch(fixedCharacterList, /同一固定形象角色|按剧情中的称呼/);
         assert.match(
             app._injectStoryFixedImageCharacters('【当前已有固定形象tags角色】\n', fixedCharacterList),
             /【当前已有固定形象tags角色】\n- .*\{\{晓雨姐\}\}/
         );
         app.albumData = {
             getStoryImageSettings: () => ({ autoPreviewEnabled: false }),
-            getStoryFloor: () => ({ floor: 7, message, tags: '' }),
-            async setStoryFloorTags() {},
+            getStoryFloor: () => ({ floor: 7, message, tags: savedTags }),
+            getStoryTagSource: () => ({ floor: 7, message, messageText: message.mes }),
+            async setStoryFloorTags(_floor, tags) { savedTags = tags; },
             async attachStoryFloorImage(floor, imageUrl, details) {
                 attached = { floor, imageUrl, details };
             }
@@ -1127,15 +1450,50 @@ test('story fixed-character variables resolve to WeChat tags before the provider
             'girl, silver hair, green eyes, girl, silver hair, green eyes, girl, silver hair, green eyes'
         );
 
+        const bareCharacterNames = app._resolveStoryFixedImageTags(
+            'scenePrompt:\n林晓雨, 程昕晚, indoors\n\ncharacter1:\ngirl, 林晓雨, standing\ncenter1:\nx:0.3,y:0.5\n\ncharacter2: girl, 程昕晚, sitting\ncenter2:\nx:0.7,y:0.5'
+        );
+        assert.match(bareCharacterNames.prompt, /scenePrompt:\n林晓雨, 程昕晚, indoors/);
+        assert.match(bareCharacterNames.prompt, /character1:\ngirl, girl, black hair, blue eyes, standing/);
+        assert.match(bareCharacterNames.prompt, /character2: girl, girl, silver hair, green eyes, sitting/);
+        assert.equal(bareCharacterNames.replacements.length, 2);
+
+        const partialName = app._resolveStoryFixedImageTags('character1:\ngirl, 小林晓雨, standing');
+        assert.match(partialName.prompt, /小林晓雨/);
+        assert.equal(partialName.replacements.length, 0);
+
         const rawTags = 'scenePrompt:\n2girls, indoors\n\ncharacter1:\ngirl, {{林晓雨}}, standing\ncenter1:\nx:0.3,y:0.5\n\ncharacter2:\ngirl, {{程昕晚}}, sitting\ncenter2:\nx:0.7,y:0.5';
-        const result = await app.generateStoryImage(7, rawTags);
+        app._buildStoryTagMessages = async () => [];
+        window.VirtualPhone.apiManager = { async callAI() { return { content: rawTags }; } };
+        const generated = await app.generateStoryTags(7);
+        assert.equal(generated.success, true);
+        assert.equal(savedTags, generated.tags);
+        assert.match(savedTags, /girl, black hair, blue eyes, standing/);
+        assert.match(savedTags, /girl, silver hair, green eyes, sitting/);
+        assert.doesNotMatch(savedTags, /\{\{/);
+        assert.equal(app.storyImageOverlay.getTagDraft(7, savedTags), savedTags);
+
+        // Existing floors expand when first displayed, without rewriting the stored floor.
+        const expandedLegacyTags = app._resolveStoryFixedImageTags(rawTags).prompt;
+        assert.equal(app.storyImageOverlay.getTagDraft(8, rawTags), expandedLegacyTags);
+        assert.equal(app.storyImageOverlay.tagDrafts.get(8), expandedLegacyTags);
+        app.storyImageOverlay.setTagDraft(8, 'character1:\ngirl, hand edited');
+        assert.equal(app.storyImageOverlay.getTagDraft(8, rawTags), 'character1:\ngirl, hand edited');
+
+        const edited = generated.tags.replace('black hair, blue eyes', 'red hair, brown eyes');
+        const saved = await app.saveStoryTags(7, edited);
+        assert.equal(saved.success, true);
+        assert.equal(savedTags, edited);
+        window.VirtualPhone.cachedWechatData.data.contacts[0].naiPromptTags = 'girl, blonde hair';
+        const result = await app.generateStoryImage(7);
 
         assert.equal(result.success, true);
-        assert.match(providerPrompt, /girl, black hair, blue eyes, standing/);
+        assert.equal(providerPrompt, saved.tags);
+        assert.match(providerPrompt, /girl, red hair, brown eyes, standing/);
         assert.match(providerPrompt, /girl, silver hair, green eyes, sitting/);
         assert.doesNotMatch(providerPrompt, /\{\{林晓雨\}\}/);
         assert.doesNotMatch(providerPrompt, /\{\{程昕晚\}\}/);
-        assert.equal(attached.details.tags, app._cleanStoryTags(rawTags));
+        assert.equal(attached.details.tags, saved.tags);
         assert.equal(attached.details.provider, 'comfyui');
     } finally {
         if (originalWindow === undefined) delete globalThis.window;
@@ -1145,18 +1503,37 @@ test('story fixed-character variables resolve to WeChat tags before the provider
     }
 });
 
-test('story image generation rejects unknown fixed-character variables before provider dispatch', async () => {
+test('story image generation preserves missing character variables without resolving again before dispatch', async () => {
     const originalWindow = globalThis.window;
     const originalDocument = globalThis.document;
     const message = { is_user: false, mes: 'Unknown person.', extra: {} };
     let providerCalls = 0;
+    let providerPrompt = '';
     globalThis.window = {
         addEventListener() {},
         VirtualPhone: {
+            cachedWechatData: {
+                data: {
+                    contacts: [
+                        { name: '已配置角色', naiPromptTags: 'girl, black hair' },
+                        { name: '空白角色', naiPromptTags: '   ' }
+                    ]
+                }
+            },
             imageGenerationManager: {
-                async generate() {
+                async generate(options) {
                     providerCalls += 1;
-                    return {};
+                    providerPrompt = options.prompt;
+                    return {
+                        provider: 'comfyui',
+                        model: 'workflow-test',
+                        imageUrl: 'data:image/png;base64,AAAA'
+                    };
+                }
+            },
+            imageManager: {
+                async _uploadToServer() {
+                    return '/backgrounds/phone_story_unknown.png';
                 }
             }
         }
@@ -1175,13 +1552,22 @@ test('story image generation rejects unknown fixed-character variables before pr
         app.albumData = {
             getStoryImageSettings: () => ({ autoPreviewEnabled: false }),
             getStoryFloor: () => ({ floor: 7, message, tags: '' }),
-            async setStoryFloorTags() {}
+            async setStoryFloorTags() {},
+            async attachStoryFloorImage() {}
         };
 
-        const result = await app.generateStoryImage(7, 'character1:\ngirl, {{不存在的角色}}');
-        assert.equal(result.success, false);
-        assert.match(String(result.error?.message || ''), /未找到.*\{\{不存在的角色\}\}/);
-        assert.equal(providerCalls, 0);
+        const rawTags = 'character1:\ngirl, {{不存在的角色}}, {{空白角色}}, standing';
+        const resolved = app._resolveStoryFixedImageTags(rawTags);
+        assert.equal(resolved.prompt, rawTags);
+        assert.deepEqual(resolved.unresolved, ['不存在的角色', '空白角色']);
+        assert.equal(app.storyImageOverlay.getTagDraft(7, rawTags), rawTags);
+        // Even a known variable deliberately saved by the user is sent as written.
+        const saved = await app.saveStoryTags(7, `${rawTags}, {{已配置角色}}`);
+        assert.equal(saved.success, true);
+        const result = await app.generateStoryImage(7, saved.tags);
+        assert.equal(result.success, true);
+        assert.equal(providerCalls, 1);
+        assert.equal(providerPrompt, saved.tags);
     } finally {
         if (originalWindow === undefined) delete globalThis.window;
         else globalThis.window = originalWindow;

@@ -10,11 +10,13 @@
  * Copyright (c) yuzuki. All rights reserved.
  * ======================================================== */
 // 设置APP
-import { ImageUploadManager } from './image-upload.js?v=20261021-album-media-cache';
+import { normalizePhoneHexColor } from '../../config/phone-colors.js';
+import { bindPhoneColorPickers } from '../../phone/color-picker.js';
+import { ImageUploadManager } from './image-upload.js?v=20261108-original-background';
 import { ImageCropper } from './image-cropper.js';
-import { TtsVoicePreview, isVoicePreviewViewActive, watchVoicePreviewView } from '../../config/tts-preview.js?v=20261022-integration164';
-import { sortVoicePoolByUsage } from '../../config/voice-pool-usage.js?v=20261022-integration164';
-import { renderPreviewLibraryControls, bindPreviewLibraryControls } from '../../config/tts-preview-library-view.js?v=20261022-integration164';
+import { TtsVoicePreview, isVoicePreviewViewActive, watchVoicePreviewView } from '../../config/tts-preview.js?v=20261204-integration171';
+import { sortVoicePoolByUsage } from '../../config/voice-pool-usage.js?v=20261204-integration171';
+import { renderPreviewLibraryControls, bindPreviewLibraryControls } from '../../config/tts-preview-library-view.js?v=20261204-integration171';
 import { AlbumData } from '../album/album-data.js';
 import { AlbumImagePicker } from '../album/album-image-picker.js';
 import { DEFAULT_APP_ICONS, PHONE_CONFIG } from '../../config/apps.js';
@@ -44,11 +46,13 @@ const PHONE_FONT_SCALE_MAX = 130;
 const PHONE_FONT_SCALE_DEFAULT = 100;
 const PHONE_FRAME_COLOR_DEFAULT = '#1a1a1a';
 const PHONE_GLOBAL_TEXT_COLOR_DEFAULT = '#000000';
+const PHONE_RECEIPT_BACKGROUND_DEFAULT = '#fbfcff';
 const OPENCODE_GO_PROVIDER = 'opencode_go';
 const OPENCODE_GO_BASE_URL = 'https://opencode.ai/zen/go/v1';
 const LOBBY_LINK_CHARACTER_IDS_KEY = 'phone-lobby-link-character-ids';
 const LOBBY_LINK_GROUP_IDS_KEY = 'phone-lobby-link-group-ids';
-const CARD_LAYOUT_CUSTOM_CSS_KEY = 'phone-card-layout-custom-css';
+const HOME_CSS_PRESETS_KEY = 'phone-home-css-presets';
+const HOME_CSS_ACTIVE_KEY = 'phone-home-css-active';
 const SETTINGS_IMAGE_MAX_FILE_SIZE = 20 * 1024 * 1024;
 const NOVELAI_VIBE_IMPORT_MAX_FILE_SIZE = 5 * 1024 * 1024;
 const NOVELAI_VIBE_IMPORT_MAX_GROUPS = 32;
@@ -76,6 +80,7 @@ const WECHAT_OFFLINE_INJECTION_TOGGLE_KEYS = [
 ];
 const WECHAT_INITIAL_ENABLED_OFFLINE_KEYS = WECHAT_OFFLINE_INJECTION_TOGGLE_KEYS.slice(0, 3);
 const WECHAT_OFFLINE_INJECTION_USER_SET_SUFFIX = '-user-set';
+const WECHAT_OFFLINE_INTEROP_PREFERENCE_SUFFIX = '-interop-preference';
 const WECHAT_ONLINE_PROACTIVE_ENABLED_KEY = 'wechat_online_proactive_enabled';
 const WECHAT_ONLINE_PROACTIVE_INTERVAL_KEY = 'wechat_online_proactive_interval_minutes';
 const LOBBY_WECHAT_ONLINE_PROACTIVE_ENABLED_KEY = 'phone_lobby_wechat_online_proactive_enabled';
@@ -95,78 +100,6 @@ function normalizePhoneFontScalePercent(value) {
     const raw = Number.parseFloat(value);
     if (!Number.isFinite(raw)) return PHONE_FONT_SCALE_DEFAULT;
     return Math.max(PHONE_FONT_SCALE_MIN, Math.min(PHONE_FONT_SCALE_MAX, Math.round(raw)));
-}
-
-function parsePhoneHexColor(value) {
-    let clean = String(value || '').trim();
-    if (!clean) return null;
-    if (!clean.startsWith('#')) clean = `#${clean}`;
-    if (/^#[0-9a-f]{3}$/i.test(clean)) {
-        clean = `#${clean.slice(1).split('').map(char => char.repeat(2)).join('')}`;
-    }
-    return /^#[0-9a-f]{6}$/i.test(clean) ? clean.toUpperCase() : null;
-}
-
-function normalizePhoneHexColor(value, fallback = PHONE_FRAME_COLOR_DEFAULT) {
-    return parsePhoneHexColor(value) || parsePhoneHexColor(fallback) || '#1A1A1A';
-}
-
-function clampPhoneColorNumber(value, min, max) {
-    const number = Number(value);
-    return Math.min(max, Math.max(min, Number.isFinite(number) ? number : min));
-}
-
-function phoneHexToRgb(value) {
-    const hex = normalizePhoneHexColor(value).slice(1);
-    return [
-        Number.parseInt(hex.slice(0, 2), 16),
-        Number.parseInt(hex.slice(2, 4), 16),
-        Number.parseInt(hex.slice(4, 6), 16)
-    ];
-}
-
-function phoneRgbToHex(rgb) {
-    return `#${rgb.map(channel => Math.round(clampPhoneColorNumber(channel, 0, 255)).toString(16).padStart(2, '0')).join('')}`.toUpperCase();
-}
-
-function phoneRgbToHsv(rgb) {
-    const [r, g, b] = rgb.map(channel => clampPhoneColorNumber(channel, 0, 255) / 255);
-    const max = Math.max(r, g, b);
-    const min = Math.min(r, g, b);
-    const delta = max - min;
-    let hue = 0;
-
-    if (delta) {
-        if (max === r) hue = 60 * (((g - b) / delta) % 6);
-        else if (max === g) hue = 60 * (((b - r) / delta) + 2);
-        else hue = 60 * (((r - g) / delta) + 4);
-    }
-    if (hue < 0) hue += 360;
-
-    return {
-        h: hue,
-        s: max ? delta / max : 0,
-        v: max
-    };
-}
-
-function phoneHsvToRgb({ h, s, v }) {
-    const hue = ((clampPhoneColorNumber(h, 0, 360) % 360) + 360) % 360;
-    const saturation = clampPhoneColorNumber(s, 0, 1);
-    const value = clampPhoneColorNumber(v, 0, 1);
-    const chroma = value * saturation;
-    const x = chroma * (1 - Math.abs(((hue / 60) % 2) - 1));
-    const match = value - chroma;
-    let channels;
-
-    if (hue < 60) channels = [chroma, x, 0];
-    else if (hue < 120) channels = [x, chroma, 0];
-    else if (hue < 180) channels = [0, chroma, x];
-    else if (hue < 240) channels = [0, x, chroma];
-    else if (hue < 300) channels = [x, 0, chroma];
-    else channels = [chroma, 0, x];
-
-    return channels.map(channel => (channel + match) * 255);
 }
 
 function readNonNegativeStorageNumber(storage, key, defaultValue = 0, maxValue = 9999) {
@@ -272,28 +205,36 @@ export class SettingsApp {
         }
     }
 
-    _getCardLayoutCssTemplate() {
+    _getHomeCssTemplate() {
         return [
-            '/* 只会作用于卡片式首页，可按需隐藏原卡片、加贴纸或换背景 */',
-            '#phone-panel-content .phone-screen .home-layout-cards .home-time-card {',
-            '    background-image: url("你的时间卡贴图地址");',
-            '    background-size: cover;',
-            '    background-position: center;',
+            '/* 基础图标桌面 CSS：可直接调整背景、时间、图标网格和底部 Dock */',
+            '#phone-panel-content .phone-screen .home-layout-icons {',
+            '    /* background: linear-gradient(180deg, #fff, #eef3ff); */',
             '}',
             '',
-            '#phone-panel-content .phone-screen .home-layout-cards .home-app-cluster {',
-            '    background-image: url("你的常用应用卡片贴图地址");',
-            '    background-size: 100% 100%;',
+            '#phone-panel-content .phone-screen .home-layout-icons .home-time {',
+            '    /* padding-top: 32px; */',
             '}',
             '',
-            '#phone-panel-content .phone-screen .home-layout-cards .home-social-card {',
-            '    background-image: url("你的社交平台卡片贴图地址");',
-            '    background-size: 100% 100%;',
+            '#phone-panel-content .phone-screen .home-layout-icons .app-grid {',
+            '    /* grid-template-columns: repeat(4, 1fr); */',
             '}',
             '',
-            '/* 隐藏某块：取消下一行注释即可 */',
-            '/* #phone-panel-content .phone-screen .home-layout-cards .home-music-card { display: none !important; } */'
+            '/* 图片背景示例：请使用自己的图床地址 */',
+            '/* #phone-panel-content .phone-screen .home-layout-icons { background-image: url("https://example.com/your-bg.jpg"); } */'
         ].join('\n');
+    }
+
+    _getHomeCssPresets() {
+        const raw = this.storage.get(HOME_CSS_PRESETS_KEY);
+        let parsed = raw;
+        try { if (typeof raw === 'string') parsed = JSON.parse(raw); } catch (e) { parsed = []; }
+        if (!Array.isArray(parsed)) parsed = [];
+        return parsed.map((item, index) => ({
+            id: String(item?.id || `home_css_${Date.now()}_${index}`),
+            name: String(item?.name || `桌面样式 ${index + 1}`).trim() || `桌面样式 ${index + 1}`,
+            css: String(item?.css || '')
+        }));
     }
 
     _getAppDisplayName(app, customNames = null) {
@@ -698,7 +639,27 @@ export class SettingsApp {
 
     async _saveWechatOfflineInjectionToggle(key, enabled) {
         await this.storage.set(`${key}${WECHAT_OFFLINE_INJECTION_USER_SET_SUFFIX}`, true);
+        await this.storage.set(`${key}${WECHAT_OFFLINE_INTEROP_PREFERENCE_SUFFIX}`, !!enabled);
         await this.storage.set(key, !!enabled);
+    }
+
+    async _syncWechatOfflineTogglesForInterop(enabled) {
+        for (const key of WECHAT_INITIAL_ENABLED_OFFLINE_KEYS) {
+            const preferenceKey = `${key}${WECHAT_OFFLINE_INTEROP_PREFERENCE_SUFFIX}`;
+            const storedPreference = this.storage.get(preferenceKey);
+            const hasPreference = storedPreference !== undefined && storedPreference !== null && storedPreference !== '';
+            const preferredValue = hasPreference
+                ? this._isStorageTruthy(preferenceKey)
+                : (this.storage.get(key) !== false && this.storage.get(key) !== 'false');
+            if (!hasPreference) await this.storage.set(preferenceKey, preferredValue);
+            const nextValue = enabled ? preferredValue : false;
+            await this.storage.set(key, nextValue);
+            const toggle = document.getElementById(key);
+            if (toggle) {
+                toggle.checked = nextValue;
+                toggle.disabled = !enabled;
+            }
+        }
     }
 
     _isWechatOnlineOnlyModeEnabled(context = null) {
@@ -1035,7 +996,7 @@ export class SettingsApp {
             minimax_cn: { url: 'https://api.minimaxi.com/v1/t2a_v2', model: 'speech-02-hd', voice: 'female-shaonv' },
             minimax_intl: { url: 'https://api.minimax.io/v1/t2a_v2', model: 'speech-2.8-hd', voice: 'Chinese (Mandarin)_Warm_Girl' },
             openai: { url: 'https://api.openai.com/v1/audio/speech', model: 'tts-1', voice: 'alloy' },
-            fish: { url: 'https://api.fish.audio/v1/tts', model: 's2.1-pro-free', voice: '' },
+            fish: { url: 'https://api.fish.audio/compat/v1/audio/speech', model: 's2.1-pro-free', voice: '' },
             indextts: { url: 'http://127.0.0.1:7880/v1/audio/speech', model: 'index-tts2', voice: 'default.wav' },
             nimo: { url: 'https://api.xiaomimimo.com/v1', model: 'mimo-v2.5-tts', voice: 'mimo_default' },
             volcengine: { url: 'https://openspeech.bytedance.com/api/v3/tts/unidirectional', model: 'seed-tts-2.0', voice: 'BV700_streaming', resourceId: 'seed-tts-2.0' }
@@ -1055,7 +1016,8 @@ export class SettingsApp {
                 { value: 'https://api.openai.com/v1/audio/speech', label: 'OpenAI 官方' }
             ],
             fish: [
-                { value: 'https://api.fish.audio/v1/tts', label: 'Fish Audio 官方' }
+                { value: 'https://api.fish.audio/compat/v1/audio/speech', label: 'Fish 官方' },
+                { value: '__fish_public__', label: '公益站 / 中转' }
             ],
             indextts: [
                 { value: 'http://127.0.0.1:7880/v1/audio/speech', label: 'IndexTTS OpenAI 兼容版' },
@@ -1091,6 +1053,37 @@ export class SettingsApp {
         if (scoped) return scoped;
         if (legacyKey && provider !== 'volcengine' && provider === this._getCurrentTtsProvider()) {
             return String(this.storage.get(legacyKey) || '').trim();
+        }
+        return '';
+    }
+
+    _getFishEndpointMode() {
+        const stored = String(this.storage.get(this._getTtsProviderConfigKey('fish', 'endpoint-mode')) || '').trim();
+        if (stored === 'official' || stored === 'public') return stored;
+        const raw = String(this.storage.get(this._getTtsProviderConfigKey('fish', 'url'))
+            || (this._getCurrentTtsProvider() === 'fish' ? this.storage.get('phone-tts-url') : '')
+            || '').trim();
+        return raw && !/api\.fish\.audio/i.test(raw) ? 'public' : 'official';
+    }
+
+    _getFishConnectionValue(mode, field) {
+        const safeMode = mode === 'public' ? 'public' : 'official';
+        const specific = String(this.storage.get(this._getTtsProviderConfigKey('fish', `${safeMode}-${field}`)) || '').trim();
+        if (specific) return specific;
+        const genericUrl = String(this.storage.get(this._getTtsProviderConfigKey('fish', 'url'))
+            || (this._getCurrentTtsProvider() === 'fish' ? this.storage.get('phone-tts-url') : '')
+            || '').trim();
+        const genericKey = String(this.storage.get(this._getTtsProviderConfigKey('fish', 'key'))
+            || (this._getCurrentTtsProvider() === 'fish' ? this.storage.get('phone-tts-key') : '')
+            || '').trim();
+        const genericIsPublic = !!genericUrl && !/api\.fish\.audio/i.test(genericUrl);
+        if (field === 'url') {
+            if (safeMode === 'official') return this._getTtsProviderDefaults('fish').url;
+            return genericIsPublic ? genericUrl : '';
+        }
+        if (field === 'key') {
+            if (safeMode === 'public') return genericIsPublic ? genericKey : '';
+            return genericIsPublic ? '' : genericKey;
         }
         return '';
     }
@@ -1166,8 +1159,13 @@ export class SettingsApp {
         const wechatOnlineProactiveInterval = readNonNegativeStorageNumber(this.storage, wechatOnlineProactiveIntervalKey, 10, 9999) || 10;
         const currentTtsProvider = this._getCurrentTtsProvider();
         const currentTtsDefaults = this._getTtsProviderDefaults(currentTtsProvider);
-        const currentTtsUrl = this._getTtsProviderValue(currentTtsProvider, 'url', 'phone-tts-url') || currentTtsDefaults.url || '';
-        const currentTtsKey = this._getTtsProviderValue(currentTtsProvider, 'key', 'phone-tts-key');
+        const currentTtsFishEndpointMode = this._getFishEndpointMode();
+        const currentTtsUrl = currentTtsProvider === 'fish'
+            ? this._getFishConnectionValue(currentTtsFishEndpointMode, 'url')
+            : (this._getTtsProviderValue(currentTtsProvider, 'url', 'phone-tts-url') || currentTtsDefaults.url || '');
+        const currentTtsKey = currentTtsProvider === 'fish'
+            ? this._getFishConnectionValue(currentTtsFishEndpointMode, 'key')
+            : this._getTtsProviderValue(currentTtsProvider, 'key', 'phone-tts-key');
         const currentTtsModel = this._getTtsProviderValue(currentTtsProvider, 'model', 'phone-tts-model') || currentTtsDefaults.model || '';
         const currentTtsVoice = this._getTtsProviderValue(currentTtsProvider, 'voice', 'phone-tts-voice');
         const currentTtsNimoRelayUrl = this._getTtsProviderValue('nimo', 'relay-url') || DEFAULT_MIMO_TTS_RELAY_URL;
@@ -1269,6 +1267,7 @@ export class SettingsApp {
             ? readStoredBool('phone-settings-general-operation-open')
             : legacyGeneralOfflineInjectionOpen;
         const isGeneralPersonalizationOpen = this.storage.get('phone-settings-general-personalization-open') === true;
+        const isGeneralIconSettingsOpen = this.storage.get('phone-settings-general-icon-settings-open') === true;
         const isGeneralTextColorOpen = this.storage.get('phone-settings-general-text-color-open') === true;
         const isGeneralTimeOpen = this.storage.get('phone-settings-general-time-open') === true;
         const isGeneralDataOpen = this.storage.get('phone-settings-general-data-open') === true;
@@ -1280,9 +1279,10 @@ export class SettingsApp {
             ? storedFloatingEntryStyle
             : PHONE_FLOATING_ENTRY_DEFAULT_STYLE;
         const phoneExtensionBaseUrl = window.VirtualPhone?.extensionBaseUrl || new URL('../../', import.meta.url).href;
-        const homeLayoutRaw = String(this.storage.get('phone-home-layout') || 'icons');
-        const homeLayout = homeLayoutRaw === 'cards' ? 'cards' : 'icons';
-        const cardLayoutCustomCss = String(this.storage.get(CARD_LAYOUT_CUSTOM_CSS_KEY) || '');
+        const homeCssPresets = this._getHomeCssPresets();
+        const storedHomeCssActive = String(this.storage.get(HOME_CSS_ACTIVE_KEY) || '');
+        const homeCssActive = homeCssPresets.find(item => item.id === storedHomeCssActive)?.id || homeCssPresets[0]?.id || '';
+        const homeCssActivePreset = homeCssPresets.find(item => item.id === homeCssActive) || { name: '桌面样式 1', css: '' };
         // 加载壁纸和颜色设置
         const customWallpaper = this.imageManager.getWallpaper();
         const wallpaper = customWallpaper || PHONE_CONFIG.defaultWallpaper;
@@ -1292,9 +1292,9 @@ export class SettingsApp {
         const wallpaperStyle = useSettingsWallpaper
             ? `background-image: url('${String(wallpaper).replace(/'/g, "\\'")}'); background-size: cover; background-position: center;`
             : '';
-        const cardTimeImage = this.storage.get('phone-card-time-image') || null;
         const globalTextColor = normalizePhoneHexColor(this.storage.get('phone-global-text'), PHONE_GLOBAL_TEXT_COLOR_DEFAULT);
         const phoneFrameColor = normalizePhoneHexColor(this.storage.get('phone-frame-color'), PHONE_FRAME_COLOR_DEFAULT);
+        const receiptBackgroundColor = normalizePhoneHexColor(this.storage.get('phone-receipt-background'), PHONE_RECEIPT_BACKGROUND_DEFAULT);
         const phoneShellScale = normalizePhoneShellScalePercent(this.storage.get('phone-shell-scale') || PHONE_SHELL_SCALE_DEFAULT);
         const phoneFontScale = normalizePhoneFontScalePercent(this.storage.get('phone-font-scale') || PHONE_FONT_SCALE_DEFAULT);
         const html = `
@@ -2475,6 +2475,13 @@ export class SettingsApp {
                     .settings-app .setting-btn[style*="color:#d9"] {
                         color: revert !important;
                     }
+                    /* 图标和桌面样式方案的控件统一跟随手机文字色，隔离酒馆按钮文字主题。 */
+                    #phone-panel-content .phone-screen #yzp-settings-app .yzp-settings-home-css :is(button, button *, select, option, textarea),
+                    #phone-panel-content .phone-screen #yzp-settings-app .yzp-settings-icon-presets :is(button, button *, select, option) {
+                        color: var(--phone-global-text, #000000) !important;
+                        -webkit-text-fill-color: var(--phone-global-text, #000000) !important;
+                        text-shadow: none !important;
+                    }
                     #yzp-settings-app.settings-app.yzp-settings-app.yzp-settings-safe-render.settings-has-wallpaper *,
                     #yzp-settings-app.settings-app.yzp-settings-app.yzp-settings-safe-render.settings-has-wallpaper *::before,
                     #yzp-settings-app.settings-app.yzp-settings-app.yzp-settings-safe-render.settings-has-wallpaper *::after {
@@ -2508,7 +2515,7 @@ export class SettingsApp {
                     <div class="phone-settings-tab-content ${this.currentTab === 'general' ? 'is-active' : 'is-hidden'}" id="tab-general" role="tabpanel" ${this.currentTab === 'general' ? '' : 'hidden'}>
                         <!-- 当前角色信息 -->
                         <div class="setting-section yzp-settings-current-context">
-                            <div class="setting-section-title yzp-settings-current-context-title">📱 当前角色</div>
+                            <div class="setting-section-title yzp-settings-current-context-title"><i class="fa-solid fa-user yzp-settings-section-icon" aria-hidden="true"></i> 当前角色</div>
                             <div class="setting-item yzp-settings-current-context-item">
                                 <div class="setting-label">${charBlockLabel}</div>
                                 <div class="setting-value">${charName}</div>
@@ -2526,12 +2533,12 @@ export class SettingsApp {
                             1. 开启“互通模式”或“线上模式”，二选一<br>
                             2. 互通模式为正文与小手机线上内容互通<br>
                             3. 线上模式为小手机内容不与正文互通；线上模式分为同步现实时间/同步剧情时间。<br>
-                            4. 线上注入设置不分“互通模式”或“线上模式”模式，仅为使用小手机上聊天时设置。
+                            4. 微信记忆设置用于控制小手机微信聊天使用的正文记忆范围。
                         </div>
 
                         <details data-settings-section="operation" data-settings-fold-key="phone-settings-general-operation-open" ${isGeneralOperationOpen ? 'open' : ''} style="margin: 8px 0 8px; border: 1px solid #ececec; border-radius: 10px; background: #fff; overflow: hidden;">
                             <summary style="height: 38px; padding: 0 12px; display: flex; align-items: center; justify-content: space-between; cursor: pointer; list-style: none; font-size: 13px; font-weight: 700; color: #333; background: #fafafa;">
-                                <span>⚙️ 操作设置</span>
+                                <span><i class="fa-solid fa-gear yzp-settings-section-icon" aria-hidden="true"></i> 操作设置</span>
                                 ${SETTINGS_FOLD_ARROW_HTML}
                             </summary>
                             <div style="padding: 10px 10px 4px;">
@@ -2597,45 +2604,12 @@ export class SettingsApp {
                                 </label>
                             </div>
 
-                            <div class="setting-item setting-toggle phone-floating-entry-toggle" style="margin-top: 10px;">
-                                <div>
-                                    <div class="setting-label">使用悬浮图标</div>
-                                    <div class="setting-desc">在酒馆页面显示可拖动的手机入口；点击即可打开手机</div>
-                                </div>
-                                <label class="toggle-switch">
-                                    <input type="checkbox" id="setting-phone-floating-entry-enabled" ${isPhoneFloatingEntryEnabled ? 'checked' : ''}>
-                                    <span class="toggle-slider"></span>
-                                </label>
-                            </div>
-
-                            <fieldset class="phone-floating-entry-style-picker">
-                                <legend class="setting-label">悬浮图标样式</legend>
-                                <div class="setting-desc">选择后立即应用，拖动图标可调整位置</div>
-                                <div class="phone-floating-entry-style-grid">
-                                    ${PHONE_FLOATING_ENTRY_STYLES.map(item => {
-                                        const imageUrl = new URL(item.file, phoneExtensionBaseUrl).href;
-                                        return `
-                                            <label class="phone-floating-entry-style-option" title="${this._escapeHtml(item.label)}">
-                                                <input type="radio"
-                                                       name="phone-floating-entry-style"
-                                                       value="${this._escapeHtml(item.id)}"
-                                                       ${phoneFloatingEntryStyle === item.id ? 'checked' : ''}>
-                                                <span class="phone-floating-entry-style-preview">
-                                                    <img src="${this._escapeHtml(imageUrl)}" alt="" draggable="false">
-                                                </span>
-                                                <span class="phone-floating-entry-style-name">${this._escapeHtml(item.label)}</span>
-                                            </label>
-                                        `;
-                                    }).join('')}
-                                </div>
-                            </fieldset>
-
                             </div>
                         </details>
 
                         <details data-settings-section="online-mode" data-settings-fold-key="phone-settings-general-online-mode-open" ${isGeneralOnlineModeOpen ? 'open' : ''} style="margin: 8px 0 8px; border: 1px solid #ececec; border-radius: 10px; background: #fff; overflow: hidden;">
                             <summary style="height: 38px; padding: 0 12px; display: flex; align-items: center; justify-content: space-between; cursor: pointer; list-style: none; font-size: 13px; font-weight: 700; color: #333; background: #fafafa;">
-                                <span>📱 线上模式设置</span>
+                                <span><i class="fa-solid fa-mobile-screen-button yzp-settings-section-icon" aria-hidden="true"></i> 线上模式设置</span>
                                 ${SETTINGS_FOLD_ARROW_HTML}
                             </summary>
                             <div data-settings-online-mode-content style="padding: 10px 10px 4px;"></div>
@@ -2643,12 +2617,10 @@ export class SettingsApp {
 
                         <details data-settings-section="online-injection" data-settings-fold-key="phone-settings-general-online-injection-open" ${isGeneralOnlineInjectionOpen ? 'open' : ''} style="margin: 8px 0 8px; border: 1px solid #ececec; border-radius: 10px; background: #fff; overflow: hidden;">
                             <summary style="height: 38px; padding: 0 12px; display: flex; align-items: center; justify-content: space-between; cursor: pointer; list-style: none; font-size: 13px; font-weight: 700; color: #333; background: #fafafa;">
-                                <span>📨 线上注入设置</span>
+                                <span><i class="fa-solid fa-brain yzp-settings-section-icon" aria-hidden="true"></i> 微信记忆设置</span>
                                 ${SETTINGS_FOLD_ARROW_HTML}
                             </summary>
                             <div style="padding: 10px 10px 4px;">
-
-                            <div class="settings-subsection-title">📱 手机内微信线上聊天</div>
 
                             <div class="setting-item" style="display: flex; align-items: center; justify-content: space-between;">
                                 <span style="font-size: 14px; color: #000;">正文上下文楼层</span>
@@ -2689,12 +2661,10 @@ export class SettingsApp {
 
                         <details data-settings-section="interaction" data-settings-fold-key="phone-settings-general-interaction-open" ${isGeneralInteractionOpen ? 'open' : ''} style="margin: 12px 0 8px; border: 1px solid #ececec; border-radius: 10px; background: #fff; overflow: hidden;">
                             <summary style="height: 38px; padding: 0 12px; display: flex; align-items: center; justify-content: space-between; cursor: pointer; list-style: none; font-size: 13px; font-weight: 700; color: #333; background: #fafafa;">
-                                <span>📡 互动模式</span>
+                                <span><i class="fa-solid fa-comments yzp-settings-section-icon" aria-hidden="true"></i> 互动模式</span>
                                 ${SETTINGS_FOLD_ARROW_HTML}
                             </summary>
                             <div data-settings-interaction-content style="padding: 10px 10px 4px;">
-
-                            <div class="settings-subsection-title">微信线下记录</div>
 
                             <div class="setting-item setting-toggle">
                                 <div>
@@ -2842,117 +2812,61 @@ export class SettingsApp {
                             </div>
                         </details>
 
-                        <details data-settings-fold-key="phone-settings-general-personalization-open" ${isGeneralPersonalizationOpen ? 'open' : ''} style="margin: 8px 0 8px; border: 1px solid #ececec; border-radius: 10px; background: #fff; overflow: hidden;">
+                        <details data-settings-fold-key="phone-settings-general-icon-settings-open" ${isGeneralIconSettingsOpen ? 'open' : ''} style="margin: 8px 0 8px; border: 1px solid #ececec; border-radius: 10px; background: #fff; overflow: hidden;">
                             <summary style="height: 38px; padding: 0 12px; display: flex; align-items: center; justify-content: space-between; cursor: pointer; list-style: none; font-size: 13px; font-weight: 700; color: #333; background: #fafafa;">
-                                <span>🎨 个性化</span>
+                                <span><i class="fa-solid fa-icons yzp-settings-section-icon" aria-hidden="true"></i> 图标设置</span>
                                 ${SETTINGS_FOLD_ARROW_HTML}
                             </summary>
                             <div style="padding: 10px 10px 4px;">
 
-                            <div class="setting-item">
-                                <div class="setting-toggle">
-                                    <div>
-                                        <div class="setting-label">桌面布局</div>
-                                        <div class="setting-desc">图标布局为默认桌面；卡片布局显示桌面组件</div>
-                                    </div>
-                                    <select id="phone-home-layout" style="width: 112px; height: 34px; padding: 0 8px; border: 1px solid rgba(18, 24, 38, 0.12); border-radius: 10px; background: #f8fafc; color: #111827; font-size: 12px;">
-                                        <option value="icons" ${homeLayout === 'icons' ? 'selected' : ''}>图标布局</option>
-                                        <option value="cards" ${homeLayout === 'cards' ? 'selected' : ''}>卡片布局</option>
+                            <div class="setting-item setting-toggle phone-floating-entry-toggle">
+                                <div>
+                                    <div class="setting-label">使用悬浮图标</div>
+                                    <div class="setting-desc">在酒馆页面显示可拖动的手机入口；点击即可打开手机</div>
+                                </div>
+                                <label class="toggle-switch">
+                                    <input type="checkbox" id="setting-phone-floating-entry-enabled" ${isPhoneFloatingEntryEnabled ? 'checked' : ''}>
+                                    <span class="toggle-slider"></span>
+                                </label>
+                            </div>
+
+                            <fieldset class="phone-floating-entry-style-picker">
+                                <legend class="setting-label">悬浮图标样式</legend>
+                                <div class="setting-desc">选择后立即应用，拖动图标可调整位置</div>
+                                <div class="phone-floating-entry-style-grid">
+                                    ${PHONE_FLOATING_ENTRY_STYLES.map(item => {
+                                        const imageUrl = new URL(item.file, phoneExtensionBaseUrl).href;
+                                        return `
+                                            <label class="phone-floating-entry-style-option" title="${this._escapeHtml(item.label)}">
+                                                <input type="radio"
+                                                       name="phone-floating-entry-style"
+                                                       value="${this._escapeHtml(item.id)}"
+                                                       ${phoneFloatingEntryStyle === item.id ? 'checked' : ''}>
+                                                <span class="phone-floating-entry-style-preview">
+                                                    <img src="${this._escapeHtml(imageUrl)}" alt="" draggable="false">
+                                                </span>
+                                                <span class="phone-floating-entry-style-name">${this._escapeHtml(item.label)}</span>
+                                            </label>
+                                        `;
+                                    }).join('')}
+                                </div>
+                            </fieldset>
+
+                            <div class="setting-item yzp-settings-icon-presets">
+                                <div class="setting-label">图标方案</div>
+                                <div class="setting-desc">新建会将当前图标保存为独立方案；保存会更新所选方案。制作另一套图标，请先新建。</div>
+                                <div style="display:grid; grid-template-columns:minmax(0, 1fr) auto auto; gap:8px; align-items:center; margin-top:8px; width:100%;">
+                                    <select id="app-icon-set-selector" style="display:block; width:100% !important; min-width:0 !important; max-width:none !important; box-sizing:border-box; height:34px; padding:0 8px; border:1px solid #e0e0e0; border-radius:8px; background:#fafafa; font-size:12px;">
+                                        ${this.renderIconSetOptions()}
                                     </select>
+                                    <button type="button" id="new-app-icon-set" class="setting-btn" style="padding:6px 10px; font-size:12px;">新建</button>
+                                    <button type="button" id="save-app-icon-set" class="setting-btn" style="padding:6px 10px; font-size:12px;">保存</button>
+                                </div>
+                                <div style="display:flex; gap:8px; margin-top:8px;">
+                                    <button type="button" id="rename-app-icon-set" class="setting-btn" style="flex:1; padding:6px 10px; font-size:12px;">修改名称</button>
+                                    <button type="button" id="delete-app-icon-set" class="setting-btn" style="flex:1; padding:6px 10px; font-size:12px; color:#d9342b;">删除方案</button>
                                 </div>
                             </div>
-
-                            <div class="setting-item">
-                                <div class="setting-label">小手机整体大小</div>
-                                <div class="setting-desc">调整整个小手机外壳和内容区域尺寸，电脑端和移动端都会生效</div>
-                                <div class="phone-shell-scale-control">
-                                    <input type="range"
-                                           class="phone-gesture-control"
-                                           id="phone-shell-scale-slider"
-                                           min="${PHONE_SHELL_SCALE_MIN}"
-                                           max="${PHONE_SHELL_SCALE_MAX}"
-                                           step="1"
-                                           value="${phoneShellScale}">
-                                    <span id="phone-shell-scale-value" class="phone-shell-scale-value">${phoneShellScale}%</span>
-                                    <button type="button" id="phone-shell-scale-reset" class="setting-btn" style="padding: 4px 10px; min-height: 30px; background: #f8fafc; border: 1px solid rgba(18,24,38,0.12); color: #374151; border-radius: 9px;">默认</button>
-                                </div>
-                            </div>
-
-                            <div class="setting-item">
-                                <div class="setting-label">全局字号大小</div>
-                                <div class="setting-desc">调整所有 APP 的文字大小，不改变手机外壳和图标尺寸</div>
-                                <div class="phone-shell-scale-control">
-                                    <input type="range"
-                                           class="phone-gesture-control phone-theme-range"
-                                           id="phone-font-scale-slider"
-                                           min="${PHONE_FONT_SCALE_MIN}"
-                                           max="${PHONE_FONT_SCALE_MAX}"
-                                           step="1"
-                                           value="${phoneFontScale}">
-                                    <span id="phone-font-scale-value" class="phone-shell-scale-value">${phoneFontScale}%</span>
-                                    <button type="button" id="phone-font-scale-reset" class="setting-btn" style="padding: 4px 10px; min-height: 30px; background: #f8fafc; border: 1px solid rgba(18,24,38,0.12); color: #374151; border-radius: 9px;">默认</button>
-                                </div>
-                            </div>
-
-                            <!-- 壁纸设置 -->
-                            <div class="setting-item">
-                                <div class="setting-label">手机壁纸</div>
-                                <div class="setting-desc">支持 jpg/png/webp，最大20MB；HEIC请先转为JPG/PNG</div>
-                                <div style="margin-top: 10px; display: flex; gap: 8px;">
-                                    <button type="button" id="choose-wallpaper-btn" class="setting-btn" style="padding: 6px 12px; font-size: 12px; background: rgba(255,255,255,0.6); backdrop-filter: blur(10px); border: 1px solid rgba(0,0,0,0.1); cursor: pointer; color: #333; border-radius: 6px;">
-                                        <i class="fa-regular fa-images"></i> 选择壁纸
-                                    </button>
-                                    <input type="file" id="upload-wallpaper" accept="image/png, image/jpeg, image/gif, image/webp, image/*" style="position: fixed; left: -9999px; top: -9999px; width: 1px; height: 1px; opacity: 0;">
-                                    <button id="delete-wallpaper" class="setting-btn" style="padding: 6px 12px; font-size: 12px; background: rgba(255,255,255,0.6); backdrop-filter: blur(10px); border: 1px solid rgba(0,0,0,0.1); color: #999; border-radius: 6px;">
-                                        <i class="fa-solid fa-rotate-left"></i> 恢复默认
-                                    </button>
-                                </div>
-                                <div id="wallpaper-preview" style="margin-top: 10px; max-height: 100px; overflow: hidden; border-radius: 8px; ${wallpaper ? '' : 'display: none;'}">
-                                    <img src="${wallpaper || ''}" style="width: 100%; height: auto; display: ${wallpaper ? 'block' : 'none'};">
-                                </div>
-                            </div>
-
-                            <div class="setting-item">
-                                <div class="setting-label">卡片布局时间图片</div>
-                                <div class="setting-desc">用于卡片布局顶部时间区域；最大20MB，HEIC请先转为JPG/PNG</div>
-                                <div style="margin-top: 10px; display: flex; gap: 8px;">
-                                    <button type="button" id="choose-card-time-image-btn" class="setting-btn" style="padding: 6px 12px; font-size: 12px; background: rgba(255,255,255,0.6); backdrop-filter: blur(10px); border: 1px solid rgba(0,0,0,0.1); cursor: pointer; color: #333; border-radius: 6px;">
-                                        <i class="fa-regular fa-images"></i> 选择图片
-                                    </button>
-                                    <input type="file" id="upload-card-time-image" accept="image/png, image/jpeg, image/gif, image/webp, image/*" style="position: fixed; left: -9999px; top: -9999px; width: 1px; height: 1px; opacity: 0;">
-                                    <button id="delete-card-time-image" class="setting-btn" style="padding: 6px 12px; font-size: 12px; background: rgba(255,255,255,0.6); backdrop-filter: blur(10px); border: 1px solid rgba(0,0,0,0.1); color: #999; border-radius: 6px;">
-                                        <i class="fa-solid fa-xmark"></i> 清除
-                                    </button>
-                                </div>
-                                <div id="card-time-image-preview" style="margin-top: 10px; max-height: 100px; overflow: hidden; border-radius: 8px; ${cardTimeImage ? '' : 'display: none;'}">
-                                    <img src="${cardTimeImage || ''}" style="width: 100%; height: auto; display: ${cardTimeImage ? 'block' : 'none'};">
-                                </div>
-                            </div>
-
-                            <details class="setting-item app-name-custom-fold">
-                                <summary>
-                                    <span>
-                                        <span class="setting-label">卡片式首页 CSS</span>
-                                        <span class="setting-desc">给卡片布局写自定义 CSS，可隐藏原卡片或套贴纸样式</span>
-                                    </span>
-                                    ${SETTINGS_FOLD_ARROW_HTML}
-                                </summary>
-                                <textarea id="phone-card-layout-custom-css"
-                                          spellcheck="false"
-                                          placeholder="在这里写卡片式首页 CSS"
-                                          style="width: 100%; min-height: 150px; max-height: 42vh; resize: vertical; box-sizing: border-box; margin-top: 10px; padding: 9px 10px; border: 1px solid #e0e0e0; border-radius: 9px; background: #fbfbfb; color: #111; font-size: 11px; line-height: 1.45; font-family: Consolas, Monaco, monospace;">${this._escapeHtml(cardLayoutCustomCss)}</textarea>
-                                <div style="margin-top: 8px; display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px;">
-                                    <button type="button" id="save-card-layout-css" class="setting-btn" style="padding: 6px 8px; font-size: 12px; background: #07c160; border: none; color: #fff; border-radius: 6px;">
-                                        保存
-                                    </button>
-                                    <button type="button" id="insert-card-layout-css-template" class="setting-btn" style="padding: 6px 8px; font-size: 12px; background: #f8fafc; border: 1px solid rgba(0,0,0,0.12); color: #374151; border-radius: 6px;">
-                                        示例
-                                    </button>
-                                    <button type="button" id="clear-card-layout-css" class="setting-btn" style="padding: 6px 8px; font-size: 12px; background: rgba(255,255,255,0.88); border: 1px solid rgba(255,59,48,0.22); color: #d9342b; border-radius: 6px;">
-                                        清空
-                                    </button>
-                                </div>
-                            </details>
 
                             <!-- APP图标设置 -->
                             <div class="setting-item">
@@ -3001,9 +2915,109 @@ export class SettingsApp {
                             </div>
                         </details>
 
+                        <details data-settings-fold-key="phone-settings-general-personalization-open" ${isGeneralPersonalizationOpen ? 'open' : ''} style="margin: 8px 0 8px; border: 1px solid #ececec; border-radius: 10px; background: #fff; overflow: hidden;">
+                            <summary style="height: 38px; padding: 0 12px; display: flex; align-items: center; justify-content: space-between; cursor: pointer; list-style: none; font-size: 13px; font-weight: 700; color: #333; background: #fafafa;">
+                                <span><i class="fa-solid fa-display yzp-settings-section-icon" aria-hidden="true"></i> 桌面设置</span>
+                                ${SETTINGS_FOLD_ARROW_HTML}
+                            </summary>
+                            <div style="padding: 10px 10px 4px;">
+
+                            <details class="setting-item app-name-custom-fold yzp-settings-home-css">
+                                <summary>
+                                    <span>
+                                        <span class="setting-label">桌面 CSS 样式方案</span>
+                                        <span class="setting-desc">针对基础图标布局自定义背景、时间、图标网格、Dock、动画和排版，可保存多套方案；导入会新增方案，保留原有方案</span>
+                                    </span>
+                                    ${SETTINGS_FOLD_ARROW_HTML}
+                                </summary>
+                                <div style="display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; margin-top: 10px;">
+                                    <select id="phone-home-css-preset-select" style="width: 100%; height: 34px; padding: 0 8px; border: 1px solid rgba(18, 24, 38, 0.12); border-radius: 8px; background: #f8fafc; color: #111827; font-size: 12px;">
+                                        ${homeCssPresets.length ? homeCssPresets.map(item => `<option value="${this._escapeHtml(item.id)}" ${item.id === homeCssActive ? 'selected' : ''}>${this._escapeHtml(item.name)}</option>`).join('') : '<option value="">暂无样式方案</option>'}
+                                    </select>
+                                    <button type="button" id="new-home-css-preset" class="setting-btn" style="padding: 6px 10px; font-size: 12px;">新建</button>
+                                </div>
+                                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px;">
+                                    <button type="button" id="rename-home-css-preset" class="setting-btn" style="padding: 6px 8px; font-size: 12px;">重命名</button>
+                                    <button type="button" id="delete-home-css-preset" class="setting-btn" style="padding: 6px 8px; font-size: 12px; color: #d9342b;">删除方案</button>
+                                </div>
+                                <textarea id="phone-home-custom-css"
+                                          spellcheck="false"
+                                          placeholder="在这里写基础图标布局 CSS"
+                                          style="width: 100%; min-height: 150px; max-height: 42vh; resize: vertical; box-sizing: border-box; margin-top: 10px; padding: 9px 10px; border: 1px solid #e0e0e0; border-radius: 9px; background: #fbfbfb; color: #111; font-size: 11px; line-height: 1.45; font-family: Consolas, Monaco, monospace;">${this._escapeHtml(homeCssActivePreset.css)}</textarea>
+                                <div style="margin-top: 8px; display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px;">
+                                    <button type="button" id="save-home-css" class="setting-btn" style="padding: 6px 8px; font-size: 12px; background: #07c160; border: none; color: #fff; border-radius: 6px;">
+                                        保存
+                                    </button>
+                                    <button type="button" id="insert-home-css-template" class="setting-btn" style="padding: 6px 8px; font-size: 12px; background: #f8fafc; border: 1px solid rgba(0,0,0,0.12); color: #374151; border-radius: 6px;">
+                                        示例
+                                    </button>
+                                    <button type="button" id="clear-home-css" class="setting-btn" style="padding: 6px 8px; font-size: 12px; background: rgba(255,255,255,0.88); border: 1px solid rgba(255,59,48,0.22); color: #d9342b; border-radius: 6px;">
+                                        清空
+                                    </button>
+                                </div>
+                                <div style="margin-top: 8px; display: grid; grid-template-columns: 1fr 1fr; gap: 8px;">
+                                    <button type="button" id="export-home-css-presets" class="setting-btn" style="padding: 6px 8px; font-size: 12px;">导出方案</button>
+                                    <button type="button" id="import-home-css-presets" class="setting-btn" style="padding: 6px 8px; font-size: 12px;">导入方案</button>
+                                    <input type="file" id="import-home-css-presets-file" accept="application/json,.json" style="display:none;">
+                                </div>
+                            </details>
+
+                            <!-- 壁纸设置 -->
+                            <div class="setting-item">
+                                <div class="setting-label">手机壁纸</div>
+                                <div class="setting-desc">原图上传，保留原始画质；支持 jpg/png/webp，最大20MB；HEIC请先转为JPG/PNG</div>
+                                <div style="margin-top: 10px; display: flex; gap: 8px;">
+                                    <button type="button" id="choose-wallpaper-btn" class="setting-btn" style="padding: 6px 12px; font-size: 12px; background: rgba(255,255,255,0.6); backdrop-filter: blur(10px); border: 1px solid rgba(0,0,0,0.1); cursor: pointer; color: #333; border-radius: 6px;">
+                                        <i class="fa-regular fa-images"></i> 选择壁纸
+                                    </button>
+                                    <input type="file" id="upload-wallpaper" accept="image/png, image/jpeg, image/gif, image/webp, image/*" style="position: fixed; left: -9999px; top: -9999px; width: 1px; height: 1px; opacity: 0;">
+                                    <button id="delete-wallpaper" class="setting-btn" style="padding: 6px 12px; font-size: 12px; background: rgba(255,255,255,0.6); backdrop-filter: blur(10px); border: 1px solid rgba(0,0,0,0.1); color: #999; border-radius: 6px;">
+                                        <i class="fa-solid fa-rotate-left"></i> 恢复默认
+                                    </button>
+                                </div>
+                                <div id="wallpaper-preview" style="margin-top: 10px; max-height: 100px; overflow: hidden; border-radius: 8px; ${wallpaper ? '' : 'display: none;'}">
+                                    <img src="${wallpaper || ''}" style="width: 100%; height: auto; display: ${wallpaper ? 'block' : 'none'};">
+                                </div>
+                            </div>
+
+                            <div class="setting-item">
+                                <div class="setting-label">小手机整体大小</div>
+                                <div class="setting-desc">调整整个小手机外壳和内容区域尺寸，电脑端和移动端都会生效</div>
+                                <div class="phone-shell-scale-control">
+                                    <input type="range"
+                                           class="phone-gesture-control"
+                                           id="phone-shell-scale-slider"
+                                           min="${PHONE_SHELL_SCALE_MIN}"
+                                           max="${PHONE_SHELL_SCALE_MAX}"
+                                           step="1"
+                                           value="${phoneShellScale}">
+                                    <span id="phone-shell-scale-value" class="phone-shell-scale-value">${phoneShellScale}%</span>
+                                    <button type="button" id="phone-shell-scale-reset" class="setting-btn" style="padding: 4px 10px; min-height: 30px; background: #f8fafc; border: 1px solid rgba(18,24,38,0.12); color: #374151; border-radius: 9px;">默认</button>
+                                </div>
+                            </div>
+
+                            <div class="setting-item">
+                                <div class="setting-label">全局字号大小</div>
+                                <div class="setting-desc">调整所有 APP 的文字大小，不改变手机外壳和图标尺寸</div>
+                                <div class="phone-shell-scale-control">
+                                    <input type="range"
+                                           class="phone-gesture-control phone-theme-range"
+                                           id="phone-font-scale-slider"
+                                           min="${PHONE_FONT_SCALE_MIN}"
+                                           max="${PHONE_FONT_SCALE_MAX}"
+                                           step="1"
+                                           value="${phoneFontScale}">
+                                    <span id="phone-font-scale-value" class="phone-shell-scale-value">${phoneFontScale}%</span>
+                                    <button type="button" id="phone-font-scale-reset" class="setting-btn" style="padding: 4px 10px; min-height: 30px; background: #f8fafc; border: 1px solid rgba(18,24,38,0.12); color: #374151; border-radius: 9px;">默认</button>
+                                </div>
+                            </div>
+
+                            </div>
+                        </details>
+
                         <details data-settings-fold-key="phone-settings-general-text-color-open" ${isGeneralTextColorOpen ? 'open' : ''} style="margin: 8px 0 8px; border: 1px solid #ececec; border-radius: 10px; background: #fff; overflow: hidden;">
                             <summary style="height: 38px; padding: 0 12px; display: flex; align-items: center; justify-content: space-between; cursor: pointer; list-style: none; font-size: 13px; font-weight: 700; color: #333; background: #fafafa;">
-                                <span>🎨 颜色</span>
+                                <span><i class="fa-solid fa-palette yzp-settings-section-icon" aria-hidden="true"></i> 颜色</span>
                                 ${SETTINGS_FOLD_ARROW_HTML}
                             </summary>
                             <div style="padding: 10px 10px 4px;">
@@ -3034,7 +3048,7 @@ export class SettingsApp {
                                 <div class="setting-toggle">
                                     <div>
                                         <div class="setting-label">全局文字颜色</div>
-                                        <div class="setting-desc">统一控制手机内所有文字的颜色</div>
+                                        <div class="setting-desc">控制跟随全局设置的文字；微信字体颜色请在微信设置中调整</div>
                                     </div>
                                     <button type="button"
                                             id="global-text-color-trigger"
@@ -3051,12 +3065,33 @@ export class SettingsApp {
                                     </button>
                                 </div>
                             </div>
+                            <div class="setting-item">
+                                <div class="setting-toggle">
+                                    <div>
+                                        <div class="setting-label">小票背景颜色</div>
+                                        <div class="setting-desc">调整正文支付小票底色，深色主题可用 #242424</div>
+                                    </div>
+                                    <button type="button"
+                                            id="phone-receipt-background-trigger"
+                                            class="yzp-frame-color-control"
+                                            data-color="${receiptBackgroundColor}"
+                                            data-color-storage-key="phone-receipt-background"
+                                            data-color-default="${PHONE_RECEIPT_BACKGROUND_DEFAULT}"
+                                            data-color-picker-title="选择小票背景颜色"
+                                            data-color-picker-label="小票背景颜色"
+                                            data-color-preview-kind="receipt"
+                                            aria-label="选择小票背景颜色">
+                                        <span class="yzp-frame-color-control-swatch" style="--yzp-frame-control-color: ${receiptBackgroundColor};" aria-hidden="true"></span>
+                                        <span class="yzp-frame-color-control-value">${receiptBackgroundColor}</span>
+                                    </button>
+                                </div>
+                            </div>
                             </div>
                         </details>
 
                         <details data-settings-fold-key="phone-settings-general-time-open" ${isGeneralTimeOpen ? 'open' : ''} style="margin: 8px 0 8px; border: 1px solid #ececec; border-radius: 10px; background: #fff; overflow: hidden;">
                             <summary style="height: 38px; padding: 0 12px; display: flex; align-items: center; justify-content: space-between; cursor: pointer; list-style: none; font-size: 13px; font-weight: 700; color: #333; background: #fafafa;">
-                                <span>⏰ 时间管理</span>
+                                <span><i class="fa-regular fa-clock yzp-settings-section-icon" aria-hidden="true"></i> 时间管理</span>
                                 ${SETTINGS_FOLD_ARROW_HTML}
                             </summary>
                             <div style="padding: 10px 10px 4px;">
@@ -3087,7 +3122,7 @@ export class SettingsApp {
 
                         <details data-settings-fold-key="phone-settings-general-data-open" ${isGeneralDataOpen ? 'open' : ''} style="margin: 8px 0 8px; border: 1px solid #ececec; border-radius: 10px; background: #fff; overflow: hidden;">
                             <summary style="height: 38px; padding: 0 12px; display: flex; align-items: center; justify-content: space-between; cursor: pointer; list-style: none; font-size: 13px; font-weight: 700; color: #333; background: #fafafa;">
-                                <span>💾 数据管理</span>
+                                <span><i class="fa-solid fa-chart-column yzp-settings-section-icon" aria-hidden="true"></i> 数据管理</span>
                                 ${SETTINGS_FOLD_ARROW_HTML}
                             </summary>
                             <div style="padding: 10px 10px 4px;">
@@ -3192,15 +3227,15 @@ export class SettingsApp {
                                 <div class="phone-api-field">
                                     <div class="phone-api-field-label"><i class="fa-solid fa-cube" aria-hidden="true"></i><span>API 提供商</span></div>
                                     <select id="phone-api-provider" class="phone-api-control" style="border: 1px solid #e0e0e0; background: #fff;">
+                                        <option value="proxy_only">自定义（兼容OpenAI）</option>
                                         <option value="openai">OpenAI 官方</option>
-                                        <option value="proxy_only">OpenAI 兼容反代 / Build 本地</option>
-                                        <option value="compatible">OP兼容端点 / 中转站（推荐）</option>
                                         <option value="opencode_go">OpenCode Go</option>
                                         <option value="deepseek">DeepSeek 官方</option>
                                         <option value="claude">Claude 官方</option>
                                         <option value="gemini">Google Gemini 官方</option>
                                         <option value="siliconflow">硅基流动</option>
                                         <option value="local">本地/内网</option>
+                                        <option value="compatible">OP兼容端点 / 中转站</option>
                                     </select>
                                 </div>
 
@@ -3307,7 +3342,7 @@ export class SettingsApp {
                                                value="${currentTtsModel}"
                                                placeholder="选择预设或手动输入模型名"
                                                style="width: 100%; height: 30px; padding: 0 8px; border: 1px solid #e0e0e0; border-radius: 8px; font-size: 12px; background: #fafafa; margin-top: 6px; box-sizing: border-box;">
-                                        <div id="phone-tts-models-result" class="setting-desc" style="margin-top: 6px; display: ${['nimo', 'indextts', 'fish'].includes(currentTtsProvider) ? 'block' : 'none'} !important;">${currentTtsProvider === 'indextts' ? '旧兼容版可拉取 /v1/models；雨落版使用 /api/clone，无需 API Key。' : (currentTtsProvider === 'nimo' ? 'MiMo 公益站可从当前站点 /v1/models 拉取可用模型。' : (currentTtsProvider === 'fish' ? '免费模型必须使用 s2.1-pro-free；请求会通过酒馆 /proxy 转发。' : ''))}</div>
+                                        <div id="phone-tts-models-result" class="setting-desc" style="margin-top: 6px; display: ${['nimo', 'indextts', 'fish'].includes(currentTtsProvider) ? 'block' : 'none'} !important;">${currentTtsProvider === 'indextts' ? '旧兼容版可拉取 /v1/models；雨落版使用 /api/clone，无需 API Key。' : (currentTtsProvider === 'nimo' ? 'MiMo 公益站可从当前站点 /v1/models 拉取可用模型。' : (currentTtsProvider === 'fish' ? '支持 Fish 官方及公益站。公益站可填根地址、/v1 或完整接口，系统会自动识别并尝试可用接口；Drama 模型在 TT 中仍需可跨域的公益站或中转。' : ''))}</div>
                                     </div>
 
                                     <div id="phone-tts-nimo-relay-setting" class="setting-item" style="display: ${currentTtsProvider === 'nimo' ? 'block' : 'none'} !important;">
@@ -3323,16 +3358,16 @@ export class SettingsApp {
 
                                     <div class="setting-item">
                                         <div style="display: flex; align-items: center; justify-content: space-between;">
-                                            <span id="phone-tts-voice-label" style="font-size: 14px; color: #000;">${currentTtsProvider === 'indextts' ? '参考音频 / 音色 ID' : (currentTtsProvider === 'fish' ? 'Fish 音色 ID (reference_id)' : '音色 ID (Voice)')}</span>
+                                            <span id="phone-tts-voice-label" style="font-size: 14px; color: #000;">${currentTtsProvider === 'indextts' ? '参考音频 / 音色 ID' : (currentTtsProvider === 'fish' ? (currentTtsFishEndpointMode === 'public' ? '公益站音色地址 / ID' : 'Fish 音色 ID (reference_id)') : '音色 ID (Voice)')}</span>
                                             <select id="phone-tts-voice-preset" style="width: 140px; height: 30px; padding: 0 4px; border: 1px solid #e0e0e0; border-radius: 8px; font-size: 11px; background: #fafafa;">
-                                                <option value="">-- 历史音色 --</option>
+                                                <option value="">-- 快速选择 --</option>
                                             </select>
                                         </div>
                                         <input type="text" id="phone-tts-voice"
                                                value="${currentTtsVoice}"
-                                               placeholder="${currentTtsProvider === 'indextts' ? '雨落版例如 demo_boy.wav 或 F:/voices/角色.wav' : (currentTtsProvider === 'fish' ? '例如 9a9cf47702da476aa4629e2506d4a857' : '')}"
+                                               placeholder="${currentTtsProvider === 'indextts' ? '雨落版例如 demo_boy.wav 或 F:/voices/角色.wav' : (currentTtsProvider === 'fish' ? (currentTtsFishEndpointMode === 'public' ? '例如 voice-107' : '例如 9a9cf47702da476aa4629e2506d4a857') : '')}"
                                                style="width: 100%; height: 30px; padding: 0 8px; border: 1px solid #e0e0e0; border-radius: 8px; font-size: 12px; background: #fafafa; margin-top: 6px; box-sizing: border-box;">
-                                        <div id="phone-tts-voice-help" class="setting-desc" style="margin-top: 4px; display: ${['indextts', 'fish'].includes(currentTtsProvider) ? 'block' : 'none'} !important;">${currentTtsProvider === 'fish' ? '填写 Fish 音色库或复刻模型的 ID；仅使用本人或已获授权的声音。' : '雨落版填写 resources/prompt_audio 内的文件名或参考音频绝对路径；旧兼容版填写 Voice。'}</div>
+                                        <div id="phone-tts-voice-help" class="setting-desc" style="margin-top: 4px; display: ${['indextts', 'fish'].includes(currentTtsProvider) ? 'block' : 'none'} !important;">${currentTtsProvider === 'fish' ? (currentTtsFishEndpointMode === 'public' ? '填写音色页面 /v/ 后面的地址，例如 voice-107；也可填写公益站支持的 UUID。' : '填写 Fish 音色库或复刻模型的 reference_id；仅使用本人或已获授权的声音。') : '雨落版填写 resources/prompt_audio 内的文件名或参考音频绝对路径；旧兼容版填写 Voice。'}</div>
                                         <div style="display: flex; align-items: center; justify-content: space-between; margin-top: 4px;">
                                             <button id="phone-tts-preview" style="padding: 2px 8px; border: none; background: none; color: #1677ff; font-size: 10px; cursor: pointer;">试听当前音色</button>
                                             <button id="phone-tts-voice-delete" style="padding: 2px 8px; border: none; background: none; color: #ff3b30; font-size: 10px; cursor: pointer;">删除当前音色</button>
@@ -3779,6 +3814,8 @@ export class SettingsApp {
                 fixedPromptEnd: String(preset?.fixedPromptEnd || ''),
                 negativePrompt: String(preset?.negativePrompt || ''),
                 novelaiModel: String(preset?.novelaiModel || preset?.model || ''),
+                novelaiMode: String(preset?.novelaiMode || preset?.mode || ''),
+                novelaiEffort: String(preset?.novelaiEffort || preset?.effort || ''),
                 novelaiSampler: String(preset?.novelaiSampler || preset?.sampler || ''),
                 novelaiSchedule: String(preset?.novelaiSchedule || preset?.schedule || ''),
                 honeyWidth: preset?.honeyWidth,
@@ -3791,6 +3828,8 @@ export class SettingsApp {
                 xHeight: preset?.xHeight,
                 diaryWidth: preset?.diaryWidth,
                 diaryHeight: preset?.diaryHeight,
+                storyWidth: preset?.storyWidth,
+                storyHeight: preset?.storyHeight,
                 width: preset?.width,
                 height: preset?.height,
                 steps: preset?.steps,
@@ -3860,6 +3899,8 @@ export class SettingsApp {
                 xHeight: preset?.xHeight,
                 diaryWidth: preset?.diaryWidth,
                 diaryHeight: preset?.diaryHeight,
+                storyWidth: preset?.storyWidth,
+                storyHeight: preset?.storyHeight,
                 width: preset?.width,
                 height: preset?.height,
                 updatedAt: Number(preset?.updatedAt || 0) || Date.now()
@@ -4243,7 +4284,12 @@ export class SettingsApp {
         const openaiPublicKey = this._getImageSiteApiKey('openai', 'public');
         const openaiCustomKey = this._getImageSiteApiKey('openai', 'custom');
         const siliconflowKey = String(this.storage.get('phone-image-siliconflow-key') || this.storage.get('siliconflow_api_key') || '').trim();
-        const novelaiModel = String(this.storage.get('phone-image-novelai-model') || 'nai-diffusion-4-5-full').trim();
+        const storedNovelaiModel = String(this.storage.get('phone-image-novelai-model') || 'nai-diffusion-4-5-full').trim();
+        const novelaiModel = storedNovelaiModel === 'nai-diffusion-5-full-medium' ? 'nai-diffusion-5-full' : storedNovelaiModel;
+        const novelaiMode = String(this.storage.get('phone-image-novelai-mode') || 'anime').trim().toLowerCase() === 'furry' ? 'furry' : 'anime';
+        const novelaiEffort = storedNovelaiModel === 'nai-diffusion-5-full-medium'
+            ? 'medium'
+            : (String(this.storage.get('phone-image-novelai-effort') || 'high').trim().toLowerCase() === 'medium' ? 'medium' : 'high');
         const openaiModel = String(this.storage.get('phone-image-openai-model') || 'gpt-image-2').trim();
         const siliconflowModel = String(this.storage.get('phone-image-siliconflow-model') || this.storage.get('image_generation_model') || 'Kwai-Kolors/Kolors').trim();
         const sdUrl = String(this.storage.get('phone-image-sd-url') || 'http://127.0.0.1:7860').trim();
@@ -4346,6 +4392,7 @@ export class SettingsApp {
         const weiboSize = readImageSizePair('phone-image-weibo-width', 'phone-image-weibo-height', 1024, 1024);
         const xSize = readImageSizePair('phone-image-x-width', 'phone-image-x-height', 1024, 1024);
         const diarySize = readImageSizePair('phone-image-diary-width', 'phone-image-diary-height', 512, 512);
+        const storySize = readImageSizePair('phone-image-story-width', 'phone-image-story-height', 832, 1216);
         const width = fallbackSize.width;
         const height = fallbackSize.height;
         const honeyWidth = honeySize.width;
@@ -4358,6 +4405,8 @@ export class SettingsApp {
         const xHeight = xSize.height;
         const diaryWidth = diarySize.width;
         const diaryHeight = diarySize.height;
+        const storyWidth = storySize.width;
+        const storyHeight = storySize.height;
         const readStoredNumber = (key, fallback) => {
             const raw = this.storage.get(key);
             if (raw === null || typeof raw === 'undefined' || raw === '') return fallback;
@@ -4620,6 +4669,24 @@ export class SettingsApp {
                         <option value="nai-diffusion-4-curated-preview" ${novelaiModel === 'nai-diffusion-4-curated-preview' ? 'selected' : ''}>NAI Diffusion 4 Curated Preview</option>
                         <option value="nai-diffusion-3" ${novelaiModel === 'nai-diffusion-3' ? 'selected' : ''}>NAI Diffusion 3</option>
                     </select>
+                </div>
+
+                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px;">
+                    <div class="setting-item">
+                        <div class="setting-label">模式</div>
+                        <select id="phone-image-novelai-mode" style="width: 100%; height: 30px; padding: 0 8px; border: 1px solid #e0e0e0; border-radius: 8px; font-size: 12px; background: #fafafa; box-sizing: border-box; margin-top: 6px;">
+                            <option value="anime" ${novelaiMode === 'anime' ? 'selected' : ''}>Anime</option>
+                            <option value="furry" ${novelaiMode === 'furry' ? 'selected' : ''}>Furry</option>
+                        </select>
+                    </div>
+                    <div class="setting-item">
+                        <div class="setting-label">Effort</div>
+                        <select id="phone-image-novelai-effort" ${novelaiModel !== 'nai-diffusion-5-full' ? 'disabled' : ''} style="width: 100%; height: 30px; padding: 0 8px; border: 1px solid #e0e0e0; border-radius: 8px; font-size: 12px; background: #fafafa; box-sizing: border-box; margin-top: 6px;">
+                            <option value="high" ${novelaiEffort === 'high' ? 'selected' : ''}>High</option>
+                            <option value="medium" ${novelaiEffort === 'medium' ? 'selected' : ''}>Medium</option>
+                        </select>
+                        <div class="setting-desc" id="phone-image-novelai-effort-desc">${novelaiModel === 'nai-diffusion-5-full' && novelaiEffort === 'medium' ? '固定 14 步、Euler Ancestral，不使用自定义负面提示。' : 'Medium 仅支持 NAI Diffusion 5 Full。'}</div>
+                    </div>
                 </div>
 
                 <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px;">
@@ -5096,7 +5163,7 @@ export class SettingsApp {
 
                 <div class="setting-item">
                     <div class="setting-label">各 App 生图尺寸</div>
-                    <div class="setting-desc">蜜语默认使用 NAI 竖图；微信和日记默认小方图；微博和 X 默认方图。</div>
+                    <div class="setting-desc">蜜语和正文默认使用 NAI 竖图；微信和日记默认小方图；微博和 X 默认方图。</div>
                     <button type="button" id="phone-image-reset-app-sizes" class="setting-btn" style="width: 100%; height: 30px; margin-top: 8px; border: 1px solid #d8d8d8; border-radius: 8px; background: #f7f7f7; color: #333; font-size: 12px; cursor: pointer;">恢复默认尺寸</button>
                     <div style="display: grid; grid-template-columns: 72px 1fr 1fr; gap: 8px; align-items: center; margin-top: 8px;">
                         <div style="font-size: 11px; color: #777;">App</div>
@@ -5122,6 +5189,10 @@ export class SettingsApp {
                         <div style="font-size: 12px; color: #333;">日记</div>
                         <input type="number" id="phone-image-diary-width" min="64" max="2048" step="64" value="${diaryWidth}" style="width: 100%; height: 30px; padding: 0 8px; border: 1px solid #e0e0e0; border-radius: 8px; font-size: 12px; background: #fafafa; box-sizing: border-box;">
                         <input type="number" id="phone-image-diary-height" min="64" max="2048" step="64" value="${diaryHeight}" style="width: 100%; height: 30px; padding: 0 8px; border: 1px solid #e0e0e0; border-radius: 8px; font-size: 12px; background: #fafafa; box-sizing: border-box;">
+
+                        <div style="font-size: 12px; color: #333;">正文</div>
+                        <input type="number" id="phone-image-story-width" min="64" max="2048" step="64" value="${storyWidth}" style="width: 100%; height: 30px; padding: 0 8px; border: 1px solid #e0e0e0; border-radius: 8px; font-size: 12px; background: #fafafa; box-sizing: border-box;">
+                        <input type="number" id="phone-image-story-height" min="64" max="2048" step="64" value="${storyHeight}" style="width: 100%; height: 30px; padding: 0 8px; border: 1px solid #e0e0e0; border-radius: 8px; font-size: 12px; background: #fafafa; box-sizing: border-box;">
 
                         <div style="font-size: 12px; color: #333;">全局兜底</div>
                         <input type="number" id="phone-image-width" min="64" max="2048" step="64" value="${width}" style="width: 100%; height: 30px; padding: 0 8px; border: 1px solid #e0e0e0; border-radius: 8px; font-size: 12px; background: #fafafa; box-sizing: border-box;">
@@ -5214,6 +5285,43 @@ export class SettingsApp {
             </div>
         `;
     }
+    _getIconSets() {
+        const raw = this.storage.get('phone-app-icon-sets');
+        try { return Array.isArray(raw) ? raw : JSON.parse(raw || '[]'); } catch (e) { return []; }
+    }
+
+    renderIconSetOptions() {
+        const active = String(this.storage.get('phone-active-icon-set') || 'default');
+        const sets = this._getIconSets();
+        return [`<option value="default" ${active === 'default' ? 'selected' : ''}>默认图标</option>`, ...sets.map(set => `<option value="${this._escapeHtml(set.id)}" ${active === set.id ? 'selected' : ''}>${this._escapeHtml(set.name)}</option>`)].join('');
+    }
+
+    async _createIconSet() {
+        const name = prompt('请输入新图标方案名称：', `图标方案 ${this._getIconSets().length + 1}`);
+        if (!name || !name.trim()) return;
+        const sets = this._getIconSets();
+        const baseId = `icon-set-${Date.now()}`;
+        let id = baseId;
+        for (let suffix = 2; sets.some(item => item.id === id); suffix++) id = `${baseId}-${suffix}`;
+        const savedName = name.trim().slice(0, 30);
+        sets.push({ id, name: savedName, icons: { ...(this.imageManager.cache.appIcons || {}) } });
+        await this.storage.set('phone-app-icon-sets', JSON.stringify(sets));
+        await this.storage.set('phone-active-icon-set', id);
+        alert(`✅ “${savedName}”方案已新建，后续保存将更新此方案`);
+        this.render();
+    }
+
+    async _applyIconSet(setId) {
+        const id = String(setId || 'default');
+        const sets = this._getIconSets();
+        const set = sets.find(item => item.id === id);
+        this.imageManager.cache.appIcons = set ? { ...(set.icons || {}) } : {};
+        await this.imageManager.saveImages(this.imageManager.cache);
+        await this.storage.set('phone-active-icon-set', set ? id : 'default');
+        window.dispatchEvent(new CustomEvent('phone:updateAppIcon', { detail: { setId: set ? id : 'default' } }));
+        this.render();
+    }
+
     // 渲染APP图标上传
     renderAppIconUpload() {
         // 从APPS配置中获取
@@ -5227,7 +5335,7 @@ export class SettingsApp {
             return `
                 <div class="upload-app-icon-item" data-app="${app.id}" data-upload-icon-target="upload-icon-${app.id}" role="button" tabindex="0" style="text-align: center; position: relative; touch-action: manipulation;">
                     <div style="display: block;">
-                        <div style="width: 40px; height: 40px; border-radius: 10px;
+                        <div class="settings-app-icon-preview" style="width: 40px; height: 40px; border-radius: 10px;
                                     ${iconImage ? `background-image: url('${iconImage}'); background-size: contain; background-position: center; background-repeat: no-repeat; background-color: transparent;` : `background: ${app.color};`}
                                     display: flex; align-items: center; justify-content: center; margin: 0 auto;
                                     font-size: 20px;">
@@ -5301,6 +5409,7 @@ export class SettingsApp {
             x: { allowSummary: false, allowTable: false, allowVector: false },
             diary: { allowSummary: true, allowVector: true },
             wangxiang: { allowSummary: true, allowTable: true, allowVector: true },
+            story: { allowSummary: false, allowTable: true, allowVector: true },
             honey: { allowSummary: false, allowTable: false, allowVector: false },
             phone_online: { allowSummary: false, allowTable: false, allowVector: false }
         };
@@ -5338,6 +5447,7 @@ export class SettingsApp {
             { id: 'x', name: 'X', desc: '公开动态与评论场景' },
             { id: 'diary', name: '日记', desc: '日记生成场景' },
             { id: 'wangxiang', name: '万象', desc: '任务大厅生成场景' },
+            { id: 'story', name: '正文生图', desc: '根据当前正文楼层生成图片 TAG' },
             { id: 'honey', name: '蜜语', desc: '直播互动场景' },
             { id: 'phone_online', name: '通话', desc: '语音/视频通话场景' }
         ];
@@ -5860,234 +5970,17 @@ export class SettingsApp {
     }
 
     _bindPhoneColorPickers(settingsRoot = this._getActiveSettingsRoot()) {
-        if (!settingsRoot) return;
-
-        const globalDocument = globalThis.document;
-        const triggers = Array.from(settingsRoot.querySelectorAll('.yzp-frame-color-control[data-color-storage-key]'));
-        triggers.forEach((trigger) => {
-            const storageKey = String(trigger.dataset.colorStorageKey || '').trim();
-            const defaultColor = normalizePhoneHexColor(trigger.dataset.colorDefault, PHONE_FRAME_COLOR_DEFAULT);
-            const pickerTitle = String(trigger.dataset.colorPickerTitle || '选择颜色').trim() || '选择颜色';
-            const pickerLabel = String(trigger.dataset.colorPickerLabel || '颜色').trim() || '颜色';
-            const previewKind = String(trigger.dataset.colorPreviewKind || 'frame').trim();
-            if (!storageKey) return;
-
-            const swatch = trigger.querySelector('.yzp-frame-color-control-swatch');
-            const valueLabel = trigger.querySelector('.yzp-frame-color-control-value');
-            const setControlColor = (value) => {
-                const color = normalizePhoneHexColor(value, defaultColor);
-                trigger.dataset.color = color;
-                swatch?.style.setProperty('--yzp-frame-control-color', color);
-                if (valueLabel) valueLabel.textContent = color;
-                return color;
-            };
-            const applyPreview = (value) => {
-                const color = setControlColor(value);
-                if (previewKind === 'text') {
-                    if (typeof window.VirtualPhone?.applyGlobalTextColor === 'function') {
-                        window.VirtualPhone.applyGlobalTextColor(color);
-                    } else {
-                        globalDocument.documentElement.style.setProperty('--phone-global-text', color);
-                    }
+        bindPhoneColorPickers(settingsRoot, {
+            storage: this.storage,
+            previewColor: (color, kind) => {
+                if (kind === 'text') {
+                    if (typeof window.VirtualPhone?.applyGlobalTextColor === 'function') window.VirtualPhone.applyGlobalTextColor(color);
+                    else document.documentElement.style.setProperty('--phone-global-text', color);
                 } else {
-                    globalDocument.documentElement.style.setProperty('--phone-frame-color', color);
+                    document.documentElement.style.setProperty(kind === 'receipt' ? '--phone-receipt-background' : '--phone-frame-color', color);
                 }
-                return color;
-            };
-
-            applyPreview(this.storage.get(storageKey) || defaultColor);
-
-            trigger.addEventListener('click', (event) => {
-            event.preventDefault();
-            event.stopPropagation();
-            settingsRoot.querySelector('#yzp-frame-color-picker-overlay')?.remove();
-
-            const originalColor = normalizePhoneHexColor(this.storage.get(storageKey) || trigger.dataset.color, defaultColor);
-            let draft = phoneRgbToHsv(phoneHexToRgb(originalColor));
-
-            const overlay = globalDocument.createElement('div');
-            overlay.id = 'yzp-frame-color-picker-overlay';
-            overlay.className = 'yzp-frame-color-picker-overlay';
-            overlay.dataset.noSwipeBack = 'true';
-            overlay.innerHTML = `
-                <section class="yzp-frame-color-picker-dialog" role="dialog" aria-modal="true" aria-labelledby="yzp-frame-color-picker-title">
-                    <header class="yzp-frame-color-picker-header">
-                        <h3 id="yzp-frame-color-picker-title">${this._escapeHtml(pickerTitle)}</h3>
-                        <button type="button" class="yzp-frame-color-picker-close" aria-label="关闭颜色选择器" title="关闭">
-                            <i class="fa-solid fa-xmark" aria-hidden="true"></i>
-                        </button>
-                    </header>
-                    <div class="yzp-frame-color-picker-body">
-                        <div class="yzp-frame-color-field" role="slider" tabindex="0" aria-label="颜色饱和度与明度">
-                            <span class="yzp-frame-color-field-pointer" aria-hidden="true"></span>
-                        </div>
-                        <div class="yzp-frame-color-hue-row">
-                            <span class="yzp-frame-color-preview" aria-hidden="true"></span>
-                            <input class="yzp-frame-color-hue phone-gesture-control phone-theme-range" type="range" min="0" max="360" step="1" value="0" aria-label="色相">
-                            <input class="yzp-frame-color-hex" type="text" value="${originalColor}" maxlength="7" spellcheck="false" aria-label="十六进制颜色值">
-                        </div>
-                        <div class="yzp-frame-color-rgb-grid">
-                            <label><span>R</span><input data-channel="r" type="number" min="0" max="255" inputmode="numeric" aria-label="红色通道"></label>
-                            <label><span>G</span><input data-channel="g" type="number" min="0" max="255" inputmode="numeric" aria-label="绿色通道"></label>
-                            <label><span>B</span><input data-channel="b" type="number" min="0" max="255" inputmode="numeric" aria-label="蓝色通道"></label>
-                        </div>
-                    </div>
-                    <footer class="yzp-frame-color-picker-footer">
-                        <button type="button" class="yzp-frame-color-picker-cancel">取消</button>
-                        <button type="button" class="yzp-frame-color-picker-confirm">确认</button>
-                    </footer>
-                </section>
-            `;
-            settingsRoot.appendChild(overlay);
-
-            const field = overlay.querySelector('.yzp-frame-color-field');
-            const pointer = overlay.querySelector('.yzp-frame-color-field-pointer');
-            const hueInput = overlay.querySelector('.yzp-frame-color-hue');
-            const preview = overlay.querySelector('.yzp-frame-color-preview');
-            const hexInput = overlay.querySelector('.yzp-frame-color-hex');
-            const rgbInputs = Array.from(overlay.querySelectorAll('.yzp-frame-color-rgb-grid input'));
-            const cancelButton = overlay.querySelector('.yzp-frame-color-picker-cancel');
-            const confirmButton = overlay.querySelector('.yzp-frame-color-picker-confirm');
-            let activePointerId = null;
-
-            const currentHex = () => phoneRgbToHex(phoneHsvToRgb(draft));
-            const renderPicker = ({ preserveHexInput = false, preserveRgbInput = false } = {}) => {
-                draft = {
-                    h: clampPhoneColorNumber(draft.h, 0, 360),
-                    s: clampPhoneColorNumber(draft.s, 0, 1),
-                    v: clampPhoneColorNumber(draft.v, 0, 1)
-                };
-                const rgb = phoneHsvToRgb(draft).map(channel => Math.round(channel));
-                const hex = phoneRgbToHex(rgb);
-
-                field?.style.setProperty('--yzp-frame-picker-hue', String(draft.h));
-                field?.setAttribute('aria-valuetext', hex);
-                if (pointer) {
-                    pointer.style.left = `${draft.s * 100}%`;
-                    pointer.style.top = `${(1 - draft.v) * 100}%`;
-                }
-                if (hueInput) {
-                    hueInput.value = String(Math.round(draft.h));
-                    hueInput.style.setProperty('--yzp-frame-picker-hue', String(draft.h));
-                }
-                if (preview) preview.style.backgroundColor = hex;
-                if (hexInput && !preserveHexInput) hexInput.value = hex;
-                rgbInputs.forEach((input, index) => {
-                    if (!preserveRgbInput || globalDocument.activeElement !== input) {
-                        input.value = String(rgb[index]);
-                    }
-                });
-                applyPreview(hex);
-            };
-
-            const closePicker = ({ restore = false } = {}) => {
-                if (restore) applyPreview(originalColor);
-                overlay.remove();
-                globalThis.requestAnimationFrame?.(() => trigger.focus());
-            };
-
-            const updateFieldFromPointer = (pointerEvent) => {
-                if (!field) return;
-                const rect = field.getBoundingClientRect();
-                if (!rect.width || !rect.height) return;
-                draft.s = clampPhoneColorNumber((pointerEvent.clientX - rect.left) / rect.width, 0, 1);
-                draft.v = 1 - clampPhoneColorNumber((pointerEvent.clientY - rect.top) / rect.height, 0, 1);
-                renderPicker();
-            };
-
-            field?.addEventListener('pointerdown', (pointerEvent) => {
-                pointerEvent.preventDefault();
-                pointerEvent.stopPropagation();
-                activePointerId = pointerEvent.pointerId;
-                field.focus();
-                try { field.setPointerCapture(pointerEvent.pointerId); } catch (e) {}
-                updateFieldFromPointer(pointerEvent);
-            });
-            field?.addEventListener('pointermove', (pointerEvent) => {
-                if (activePointerId !== pointerEvent.pointerId) return;
-                pointerEvent.preventDefault();
-                updateFieldFromPointer(pointerEvent);
-            });
-            const finishPointer = (pointerEvent) => {
-                if (activePointerId !== pointerEvent.pointerId) return;
-                activePointerId = null;
-                try { field.releasePointerCapture(pointerEvent.pointerId); } catch (e) {}
-            };
-            field?.addEventListener('pointerup', finishPointer);
-            field?.addEventListener('pointercancel', finishPointer);
-            field?.addEventListener('keydown', (keyEvent) => {
-                const step = keyEvent.shiftKey ? 0.05 : 0.01;
-                if (keyEvent.key === 'ArrowLeft') draft.s -= step;
-                else if (keyEvent.key === 'ArrowRight') draft.s += step;
-                else if (keyEvent.key === 'ArrowUp') draft.v += step;
-                else if (keyEvent.key === 'ArrowDown') draft.v -= step;
-                else return;
-                keyEvent.preventDefault();
-                renderPicker();
-            });
-
-            hueInput?.addEventListener('input', (inputEvent) => {
-                draft.h = clampPhoneColorNumber(inputEvent.target.value, 0, 360);
-                renderPicker();
-            });
-            ['pointerdown', 'touchstart', 'touchmove'].forEach((eventName) => {
-                hueInput?.addEventListener(eventName, (inputEvent) => inputEvent.stopPropagation(), { passive: true });
-            });
-
-            rgbInputs.forEach(input => {
-                input.addEventListener('input', () => {
-                    const values = rgbInputs.map(channelInput => String(channelInput.value || '').trim());
-                    if (values.some(value => value === '')) return;
-                    draft = phoneRgbToHsv(values.map(value => clampPhoneColorNumber(value, 0, 255)));
-                    renderPicker({ preserveRgbInput: true });
-                });
-                input.addEventListener('blur', () => renderPicker());
-            });
-
-            hexInput?.addEventListener('input', () => {
-                const parsed = parsePhoneHexColor(hexInput.value);
-                if (!parsed) return;
-                draft = phoneRgbToHsv(phoneHexToRgb(parsed));
-                renderPicker({ preserveHexInput: true });
-            });
-            hexInput?.addEventListener('blur', () => renderPicker());
-            hexInput?.addEventListener('keydown', (keyEvent) => {
-                if (keyEvent.key !== 'Enter') return;
-                keyEvent.preventDefault();
-                const parsed = parsePhoneHexColor(hexInput.value);
-                if (parsed) draft = phoneRgbToHsv(phoneHexToRgb(parsed));
-                renderPicker();
-                hexInput.blur();
-            });
-
-            overlay.querySelector('.yzp-frame-color-picker-close')?.addEventListener('click', () => closePicker({ restore: true }));
-            cancelButton?.addEventListener('click', () => closePicker({ restore: true }));
-            confirmButton?.addEventListener('click', async () => {
-                const color = currentHex();
-                confirmButton.disabled = true;
-                try {
-                    await this.storage.set(storageKey, color);
-                    applyPreview(color);
-                    closePicker();
-                } catch (error) {
-                    console.error(`保存${pickerLabel}失败:`, error);
-                    confirmButton.disabled = false;
-                    this.phoneShell?.showNotification?.('保存失败', `${pickerLabel}未保存`, '⚠️');
-                }
-            });
-            overlay.addEventListener('click', (overlayEvent) => {
-                if (overlayEvent.target === overlay) closePicker({ restore: true });
-            });
-            overlay.addEventListener('keydown', (keyEvent) => {
-                if (keyEvent.key !== 'Escape') return;
-                keyEvent.preventDefault();
-                keyEvent.stopPropagation();
-                closePicker({ restore: true });
-            });
-
-            renderPicker();
-            globalThis.requestAnimationFrame?.(() => field?.focus());
-            });
+            },
+            onError: label => this.phoneShell?.showNotification?.('保存失败', `${label}未保存`, '⚠️')
         });
     }
 
@@ -6223,28 +6116,6 @@ export class SettingsApp {
             this.phoneShell?.showNotification?.('已更换', successMessage, '✅');
             return true;
         };
-        const applyCardTimeImagePath = async (pathLike, successMessage = '时间卡片图片已更换') => {
-            const nextImage = String(pathLike || '').trim();
-            if (!nextImage) throw new Error('时间卡片图片路径无效');
-            if (nextImage === String(this.storage.get('phone-card-time-image') || '').trim()) {
-                this.phoneShell?.showNotification?.('提示', '当前已经在使用这张时间卡片图片', 'ℹ️');
-                return false;
-            }
-
-            await this.storage.set('phone-card-time-image', nextImage);
-            const preview = getActiveSettingsRoot()?.querySelector('#card-time-image-preview')
-                || document.getElementById('card-time-image-preview');
-            const img = preview?.querySelector('img');
-            if (preview && img) {
-                preview.style.display = 'block';
-                img.style.display = 'block';
-                img.src = nextImage;
-            }
-            window.VirtualPhone?.home?.render?.({ forceDomRefresh: true });
-            this.phoneShell?.showNotification?.('已更换', successMessage, '✅');
-            return true;
-        };
-
         document.getElementById('choose-wallpaper-btn')?.addEventListener('click', async (e) => {
             e.preventDefault();
             e.stopPropagation();
@@ -6256,50 +6127,28 @@ export class SettingsApp {
                     return;
                 }
                 if (source !== 'album') return;
-
                 if (!(picker.albumData?.getImages?.() || []).length) {
                     this.phoneShell?.showNotification?.('提示', '相册 App 里还没有可复用的图片', 'ℹ️');
                     return;
                 }
                 const image = await picker.chooseImage({ title: '选择壁纸' });
-                if (!image) return;
-                await applyWallpaperPath(image.path, '已复用相册中的图片作为壁纸');
+                if (image) await applyWallpaperPath(image.path, '已复用相册中的图片作为壁纸');
             } catch (err) {
                 console.warn('[Settings] 从相册选择壁纸失败:', err);
                 this.phoneShell?.showNotification?.('更换失败', err?.message || '壁纸更换失败', '❌');
             }
         });
-
         document.getElementById('upload-wallpaper')?.addEventListener('change', async (e) => {
-            const file = e.target.files[0];
+            const file = e.target.files?.[0];
             if (!file) return;
-
-            // 重置input
             e.target.value = '';
-
             try {
-                // 使用裁剪器
-                const cropper = new ImageCropper({
-                    title: '裁剪壁纸',
-                    outputWidth: 400,
-                    outputHeight: 800,
-                    quality: 0.85,
-                    maxFileSize: SETTINGS_IMAGE_MAX_FILE_SIZE
-                });
-
-                const croppedImage = await cropper.open(file);
-
-                // 🔥 上传到服务端，避免 Base64 撑大存档
-                const serverUrl = await this.imageManager._uploadToServer(croppedImage, 'wallpaper', { allowBase64Fallback: false });
+                const serverUrl = await this.imageManager.uploadOriginalImage(file, 'wallpaper');
                 await applyWallpaperPath(serverUrl, '壁纸已上传并保留到相册 App');
             } catch (err) {
-                if (err.message !== '用户取消') {
-                    alert('❌ 上传失败：' + formatImageUploadError(err));
-                }
+                if (err.message !== '用户取消') alert('❌ 上传失败：' + formatImageUploadError(err));
             }
         });
-        
-        // 恢复默认壁纸时只解除绑定，旧图继续保留在相册 App。
         document.querySelectorAll('.settings-app #delete-wallpaper').forEach((deleteWallpaperBtn) => deleteWallpaperBtn.addEventListener('click', async (event) => {
             event.preventDefault();
             event.stopPropagation();
@@ -6307,150 +6156,169 @@ export class SettingsApp {
             const ok = await this._showPhoneConfirm({
                 title: '恢复默认壁纸',
                 message: '确定恢复默认壁纸吗？当前图片会继续保留在相册 App，之后可以重新选择。',
-                confirmText: '恢复默认',
-                cancelText: '取消',
-                danger: false,
-                host: activeSettingsRoot
+                confirmText: '恢复默认', cancelText: '取消', danger: false, host: activeSettingsRoot
             });
             if (!ok) return;
-
             this.imageManager.cache.wallpaper = null;
             await this.imageManager.saveImages(this.imageManager.cache);
-
             const preview = activeSettingsRoot?.querySelector('#wallpaper-preview') || document.getElementById('wallpaper-preview');
-            if (preview) {
-                preview.style.display = 'block';
-                const img = preview.querySelector('img');
-                if (img) {
-                    img.style.display = 'block';
-                    img.src = PHONE_CONFIG.defaultWallpaper;
-                }
-            }
-
+            const img = preview?.querySelector('img');
+            if (preview && img) { preview.style.display = 'block'; img.style.display = 'block'; img.src = PHONE_CONFIG.defaultWallpaper; }
             if (activeSettingsRoot) {
                 activeSettingsRoot.classList.add('settings-has-wallpaper');
                 activeSettingsRoot.style.backgroundImage = `url("${PHONE_CONFIG.defaultWallpaper.replace(/"/g, '\\"')}")`;
                 activeSettingsRoot.style.backgroundSize = 'cover';
                 activeSettingsRoot.style.backgroundPosition = 'center';
             }
-
-            // 通知主屏幕更新
-            window.dispatchEvent(new CustomEvent('phone:updateWallpaper', { 
-                detail: { wallpaper: null } 
-            }));
-            
+            window.dispatchEvent(new CustomEvent('phone:updateWallpaper', { detail: { wallpaper: null } }));
             this.phoneShell?.showNotification?.('已恢复', '手机壁纸已恢复为默认背景', '✅');
         }));
-
-        document.getElementById('choose-card-time-image-btn')?.addEventListener('click', async (e) => {
-            e.preventDefault();
-            e.stopPropagation();
-            try {
-                const picker = this._getAlbumImagePicker();
-                const source = await picker.chooseSource({ title: '选择时间卡片图片来源' });
-                if (source === 'device') {
-                    document.getElementById('upload-card-time-image')?.click?.();
-                    return;
-                }
-                if (source !== 'album') return;
-
-                if (!(picker.albumData?.getImages?.() || []).length) {
-                    this.phoneShell?.showNotification?.('提示', '相册 App 里还没有可复用的图片', 'ℹ️');
-                    return;
-                }
-                const image = await picker.chooseImage({ title: '选择时间卡片图片' });
-                if (!image) return;
-                await applyCardTimeImagePath(image.path, '已复用相册中的时间卡片图片');
-            } catch (err) {
-                console.warn('[Settings] 从相册选择时间卡片图片失败:', err);
-                this.phoneShell?.showNotification?.('更换失败', err?.message || '时间卡片图片更换失败', '❌');
-            }
+        const homeCssPresetSelect = document.getElementById('phone-home-css-preset-select');
+        const homeCssTextarea = document.getElementById('phone-home-custom-css');
+        const saveHomeCssPresets = async (presets, activeId = '') => {
+            await this.storage.set(HOME_CSS_PRESETS_KEY, JSON.stringify(presets));
+            if (activeId) await this.storage.set(HOME_CSS_ACTIVE_KEY, activeId);
+            window.dispatchEvent(new CustomEvent('phone:updateHomeCss'));
+        };
+        const getCurrentHomeCssPreset = () => {
+            const presets = this._getHomeCssPresets();
+            const activeId = String(homeCssPresetSelect?.value || this.storage.get(HOME_CSS_ACTIVE_KEY) || presets[0]?.id || '');
+            return { presets, activeId, preset: presets.find(item => item.id === activeId) || null };
+        };
+        homeCssPresetSelect?.addEventListener('change', async (e) => {
+            const activeId = String(e.target.value || '');
+            const presets = this._getHomeCssPresets();
+            const preset = presets.find(item => item.id === activeId);
+            if (!preset) return;
+            await this.storage.set(HOME_CSS_ACTIVE_KEY, activeId);
+            if (homeCssTextarea) homeCssTextarea.value = preset.css;
+            window.dispatchEvent(new CustomEvent('phone:updateHomeCss'));
         });
-
-        document.getElementById('upload-card-time-image')?.addEventListener('change', async (e) => {
+        document.getElementById('new-home-css-preset')?.addEventListener('click', async () => {
+            const presets = this._getHomeCssPresets();
+            const id = `home_css_${Date.now()}`;
+            const name = prompt('请输入新样式方案名称', `桌面样式 ${presets.length + 1}`)?.trim();
+            if (!name) return;
+            presets.push({ id, name, css: '' });
+            await saveHomeCssPresets(presets, id);
+            this.phoneShell?.showNotification?.('已新建', `样式方案“${name}”已创建`, '✅');
+            this.render();
+        });
+        document.getElementById('rename-home-css-preset')?.addEventListener('click', async () => {
+            const { presets, activeId, preset } = getCurrentHomeCssPreset();
+            if (!preset) return;
+            const name = prompt('请输入新的方案名称', preset.name)?.trim();
+            if (!name) return;
+            preset.name = name;
+            await saveHomeCssPresets(presets, activeId);
+            this.phoneShell?.showNotification?.('已重命名', `样式方案已改为“${name}”`, '✅');
+            this.render();
+        });
+        document.getElementById('delete-home-css-preset')?.addEventListener('click', async () => {
+            const { presets, activeId, preset } = getCurrentHomeCssPreset();
+            if (!preset) return;
+            if (!confirm(`确定删除样式方案“${preset.name}”吗？`)) return;
+            const next = presets.filter(item => item.id !== activeId);
+            const nextActive = next[0]?.id || '';
+            await this.storage.set(HOME_CSS_PRESETS_KEY, JSON.stringify(next));
+            if (nextActive) await this.storage.set(HOME_CSS_ACTIVE_KEY, nextActive);
+            else await this.storage.remove(HOME_CSS_ACTIVE_KEY);
+            window.dispatchEvent(new CustomEvent('phone:updateHomeCss'));
+            this.render();
+        });
+        document.getElementById('save-home-css')?.addEventListener('click', async () => {
+            const { presets, activeId, preset } = getCurrentHomeCssPreset();
+            if (!preset) {
+                this.phoneShell?.showNotification?.('提示', '请先新建一个样式方案', 'ℹ️');
+                return;
+            }
+            preset.css = String(homeCssTextarea?.value || '');
+            await saveHomeCssPresets(presets, activeId);
+            this.phoneShell?.showNotification?.('已保存', `“${preset.name}”已应用到基础图标桌面`, '✅');
+        });
+        document.getElementById('insert-home-css-template')?.addEventListener('click', () => {
+            if (!homeCssTextarea) return;
+            homeCssTextarea.value = this._getHomeCssTemplate();
+            homeCssTextarea.focus();
+        });
+        document.getElementById('clear-home-css')?.addEventListener('click', async () => {
+            if (!confirm('确定清空当前桌面样式方案吗？')) return;
+            if (homeCssTextarea) homeCssTextarea.value = '';
+            const { presets, activeId, preset } = getCurrentHomeCssPreset();
+            if (!preset) return;
+            preset.css = '';
+            await saveHomeCssPresets(presets, activeId);
+            this.phoneShell?.showNotification?.('已清空', '当前桌面样式已恢复默认', '✅');
+        });
+        document.getElementById('export-home-css-presets')?.addEventListener('click', () => {
+            const { activeId, preset } = getCurrentHomeCssPreset();
+            if (!preset) {
+                this.phoneShell?.showNotification?.('提示', '请先选择一个样式方案', 'ℹ️');
+                return;
+            }
+            const payload = JSON.stringify({
+                type: 'yuzuki-phone-home-css-preset',
+                version: 1,
+                activeId,
+                preset: {
+                    name: preset.name,
+                    css: preset.css
+                }
+            }, null, 2);
+            const blob = new Blob([payload], { type: 'application/json;charset=utf-8' });
+            const url = URL.createObjectURL(blob);
+            const link = document.createElement('a');
+            link.href = url;
+            const filename = String(preset.name || '桌面样式')
+                .replace(/[\\/:*?"<>|\u0000-\u001f]+/g, '-')
+                .trim()
+                .replace(/[. ]+$/g, '') || '桌面样式';
+            link.download = /\.json$/i.test(filename) ? filename : `${filename}.json`;
+            link.click();
+            URL.revokeObjectURL(url);
+        });
+        document.getElementById('import-home-css-presets')?.addEventListener('click', () => {
+            document.getElementById('import-home-css-presets-file')?.click?.();
+        });
+        document.getElementById('import-home-css-presets-file')?.addEventListener('change', async (e) => {
             const file = e.target.files?.[0];
-            if (!file) return;
             e.target.value = '';
-
+            if (!file) return;
             try {
-                const cropper = new ImageCropper({
-                    title: '裁剪时间卡片图片',
-                    outputWidth: 800,
-                    outputHeight: 320,
-                    preserveTransparency: true,
-                    outputFormat: ['image/png', 'image/svg+xml', 'image/webp'].includes(String(file.type || '').toLowerCase()) ? 'image/png' : 'image/jpeg',
-                    quality: 0.85,
-                    maxFileSize: SETTINGS_IMAGE_MAX_FILE_SIZE
+                const parsed = JSON.parse(await file.text());
+                const source = Array.isArray(parsed)
+                    ? parsed
+                    : Array.isArray(parsed?.presets)
+                        ? parsed.presets
+                        : parsed?.preset
+                            ? [parsed.preset]
+                            : (parsed && (typeof parsed.name === 'string' || typeof parsed.css === 'string'))
+                                ? [parsed]
+                                : null;
+                if (!Array.isArray(source)) throw new Error('文件中没有样式方案');
+                if (!source.length) throw new Error('没有可导入的样式方案');
+                // Import adds schemes to the current collection instead of replacing it.
+                const existingPresets = this._getHomeCssPresets();
+                const usedIds = new Set(existingPresets.map(item => item.id));
+                const usedNames = new Set(existingPresets.map(item => item.name));
+                const importedAt = Date.now();
+                const importedPresets = source.map((item, index) => {
+                    const baseId = `home_css_${importedAt}_${index}`;
+                    let id = baseId;
+                    for (let suffix = 2; usedIds.has(id); suffix++) id = `${baseId}_${suffix}`;
+                    usedIds.add(id);
+                    const baseName = String(item?.name || `导入样式 ${index + 1}`).trim() || `导入样式 ${index + 1}`;
+                    let name = baseName;
+                    for (let suffix = 2; usedNames.has(name); suffix++) name = `${baseName} (${suffix})`;
+                    usedNames.add(name);
+                    return { id, name, css: String(item?.css || '') };
                 });
-
-                const croppedImage = await cropper.open(file);
-                const serverUrl = await this.imageManager._uploadToServer(croppedImage, 'card_time', { allowBase64Fallback: false });
-                await applyCardTimeImagePath(serverUrl, '时间卡片图片已上传并保留到相册 App');
+                await saveHomeCssPresets([...existingPresets, ...importedPresets], importedPresets[0].id);
+                this.phoneShell?.showNotification?.('导入成功', `已新增 ${importedPresets.length} 套桌面样式，原有方案已保留`, '✅');
+                this.render();
             } catch (err) {
-                if (err.message !== '用户取消') {
-                    alert('❌ 上传失败：' + formatImageUploadError(err));
-                }
+                this.phoneShell?.showNotification?.('导入失败', err?.message || 'JSON 文件格式不正确', '❌');
             }
-        });
-
-        document.getElementById('delete-card-time-image')?.addEventListener('click', async (event) => {
-            const activeSettingsRoot = event.currentTarget?.closest?.('.settings-app') || settingsRoot;
-            const ok = await this._showPhoneConfirm({
-                title: '清除时间卡片图片',
-                message: '确定清除当前时间卡片图片吗？图片会继续保留在相册 App，之后可以重新选择。',
-                confirmText: '清除',
-                cancelText: '取消',
-                danger: false,
-                host: activeSettingsRoot
-            });
-            if (!ok) return;
-
-            await this.storage.remove('phone-card-time-image');
-
-            const preview = document.getElementById('card-time-image-preview');
-            const img = preview?.querySelector('img');
-            if (preview && img) {
-                preview.style.display = 'none';
-                img.style.display = 'none';
-                img.src = '';
-            }
-
-            window.VirtualPhone?.home?.render?.({ forceDomRefresh: true });
-            this.phoneShell?.showNotification?.('已清除', '时间卡片图片已清除，原图仍保留在相册 App', '✅');
-        });
-
-        document.getElementById('phone-home-layout')?.addEventListener('change', async (e) => {
-            const value = String(e.target.value || 'icons') === 'cards' ? 'cards' : 'icons';
-            await this.storage.set('phone-home-layout', value);
-            this.phoneShell?.syncHomeLayoutChromeClass?.();
-            window.VirtualPhone?.home?.render?.({ forceDomRefresh: true });
-        });
-
-        document.getElementById('save-card-layout-css')?.addEventListener('click', async () => {
-            const textarea = document.getElementById('phone-card-layout-custom-css');
-            const cssText = String(textarea?.value || '').trim();
-            await this.storage.set(CARD_LAYOUT_CUSTOM_CSS_KEY, cssText);
-            window.dispatchEvent(new CustomEvent('phone:updateCardLayoutCss'));
-            window.VirtualPhone?.home?.render?.({ forceDomRefresh: true });
-            this.phoneShell?.showNotification?.('已保存', '卡片式首页 CSS 已生效', '✅');
-        });
-
-        document.getElementById('insert-card-layout-css-template')?.addEventListener('click', () => {
-            const textarea = document.getElementById('phone-card-layout-custom-css');
-            if (!textarea) return;
-            textarea.value = this._getCardLayoutCssTemplate();
-            textarea.focus();
-        });
-
-        document.getElementById('clear-card-layout-css')?.addEventListener('click', async () => {
-            const ok = confirm('确定清空卡片式首页 CSS 吗？');
-            if (!ok) return;
-            const textarea = document.getElementById('phone-card-layout-custom-css');
-            if (textarea) textarea.value = '';
-            await this.storage.set(CARD_LAYOUT_CUSTOM_CSS_KEY, '');
-            window.dispatchEvent(new CustomEvent('phone:updateCardLayoutCss'));
-            window.VirtualPhone?.home?.render?.({ forceDomRefresh: true });
-            this.phoneShell?.showNotification?.('已清空', '卡片式首页 CSS 已恢复默认', '✅');
         });
 
         const phoneShellScaleSlider = document.getElementById('phone-shell-scale-slider');
@@ -6536,6 +6404,7 @@ export class SettingsApp {
                 if (!file) return;
 
                 const appId = e.target.id.replace('upload-icon-', '');
+                const iconPreview = e.target.closest('.upload-app-icon-item')?.querySelector('.settings-app-icon-preview');
 
                 // 重置input
                 e.target.value = '';
@@ -6568,16 +6437,68 @@ export class SettingsApp {
                         detail: { appId, icon: serverUrl }
                     }));
 
-                    alert('✅ 图标上传成功！');
+                    // 只替换当前图标预览，保留设置页的滚动、折叠及输入状态。
+                    // 上传期间切换页面时，旧节点已分离，无需再更新或打开设置页。
+                    if (iconPreview?.isConnected) {
+                        iconPreview.textContent = '';
+                        Object.assign(iconPreview.style, {
+                            backgroundImage: `url(${JSON.stringify(serverUrl)})`,
+                            backgroundSize: 'contain',
+                            backgroundPosition: 'center',
+                            backgroundRepeat: 'no-repeat',
+                            backgroundColor: 'transparent'
+                        });
+                    }
 
-                    // 重新渲染设置页面（保持在设置页面）
-                    this.render();
+                    alert('✅ 图标上传成功！');
                 } catch (err) {
                     if (err.message !== '用户取消') {
                         alert('❌ 上传失败：' + formatImageUploadError(err));
                     }
                 }
             });
+        });
+
+        document.getElementById('app-icon-set-selector')?.addEventListener('change', async (e) => {
+            await this._applyIconSet(e.target.value);
+        });
+        document.getElementById('new-app-icon-set')?.addEventListener('click', async () => {
+            await this._createIconSet();
+        });
+        document.getElementById('save-app-icon-set')?.addEventListener('click', async () => {
+            const sets = this._getIconSets();
+            const activeId = String(this.storage.get('phone-active-icon-set') || 'default');
+            const activeSet = sets.find(item => item.id === activeId);
+
+            if (activeSet) {
+                activeSet.icons = { ...(this.imageManager.cache.appIcons || {}) };
+                await this.storage.set('phone-app-icon-sets', JSON.stringify(sets));
+                alert(`✅ “${activeSet.name}”方案已更新`);
+                this.render();
+                return;
+            }
+
+            await this._createIconSet();
+        });
+        document.getElementById('rename-app-icon-set')?.addEventListener('click', async () => {
+            const id = String(this.storage.get('phone-active-icon-set') || 'default');
+            if (id === 'default') { alert('默认图标不能修改名称'); return; }
+            const sets = this._getIconSets();
+            const set = sets.find(item => item.id === id);
+            if (!set) return;
+            const name = prompt('请输入新的方案名称：', set.name);
+            if (!name || !name.trim()) return;
+            set.name = name.trim().slice(0, 30);
+            await this.storage.set('phone-app-icon-sets', JSON.stringify(sets));
+            this.render();
+        });
+        document.getElementById('delete-app-icon-set')?.addEventListener('click', async () => {
+            const id = String(this.storage.get('phone-active-icon-set') || 'default');
+            if (id === 'default') { alert('默认图标不能删除'); return; }
+            const set = this._getIconSets().find(item => item.id === id);
+            if (!set || !confirm(`确定删除图标方案“${set.name}”吗？`)) return;
+            await this.storage.set('phone-app-icon-sets', JSON.stringify(this._getIconSets().filter(item => item.id !== id)));
+            await this._applyIconSet('default');
         });
 
         // 一键恢复默认APP图标 + 清理上传文件
@@ -6594,6 +6515,7 @@ export class SettingsApp {
 
             try {
                 const result = await this.imageManager.resetAppIconsAndCleanupUploads();
+                await this.storage.set('phone-active-icon-set', 'default');
 
                 const summary = [
                     `✅ 已恢复默认图标（${result.resetCount} 项）`,
@@ -6657,7 +6579,6 @@ export class SettingsApp {
                 await this.storage.set(onlineOnlyModeKey, false);
                 await this.storage.set(proactiveEnabledKey, false);
                 await this.storage.set(onlineOnlyRealTimeKey, false);
-                await this._ensureInitialWechatOfflineInjectionToggles();
                 await window.VirtualPhone?.resetWechatOnlineProactiveSessionTimer?.('switch_to_interop');
                 const onlineOnlyToggle = document.getElementById('setting-wechat-online-only-mode');
                 if (onlineOnlyToggle) onlineOnlyToggle.checked = false;
@@ -6665,12 +6586,9 @@ export class SettingsApp {
                 if (proactiveToggle) proactiveToggle.checked = false;
                 const realTimeToggle = document.getElementById('setting-wechat-online-real-time-enabled');
                 if (realTimeToggle) realTimeToggle.checked = false;
-                WECHAT_OFFLINE_INJECTION_TOGGLE_KEYS.forEach((key) => {
-                    const toggle = document.getElementById(key);
-                    if (toggle) toggle.disabled = false;
-                });
-                this.render();
             }
+            await this._syncWechatOfflineTogglesForInterop(enabled);
+            this.render();
         });
 
         // 线上模式切换：与互通模式互斥；仅暂时禁用线下注入，不覆盖用户偏好
@@ -6986,6 +6904,12 @@ export class SettingsApp {
         const imageNovelaiPublicUrlRow = document.getElementById('phone-image-novelai-public-url-row');
         const imageNovelaiUrlRow = document.getElementById('phone-image-novelai-url-row');
         const imageNovelaiModel = document.getElementById('phone-image-novelai-model');
+        const imageNovelaiMode = document.getElementById('phone-image-novelai-mode');
+        const imageNovelaiEffort = document.getElementById('phone-image-novelai-effort');
+        const imageNovelaiEffortDesc = document.getElementById('phone-image-novelai-effort-desc');
+        const imageNovelaiSampler = document.getElementById('phone-image-novelai-sampler');
+        const imageNovelaiSteps = document.getElementById('phone-image-steps');
+        const imageNovelaiCfgRescale = document.getElementById('phone-image-novelai-guidance-rescale');
         const imageNovelaiSchedule = document.getElementById('phone-image-novelai-schedule');
         const imageNovelaiSkipCfgCompat = document.getElementById('phone-image-novelai-skip-cfg-compat');
         const imageNovelaiSkipCfgRow = document.getElementById('phone-image-novelai-skip-cfg-row');
@@ -7095,6 +7019,40 @@ export class SettingsApp {
         const syncNovelaiModelCapabilities = () => {
             const model = String(imageNovelaiModel?.value || '').trim();
             const isV5 = /^nai-diffusion-5(?:-|$)/i.test(model);
+            const supportsMedium = model === 'nai-diffusion-5-full';
+            if (imageNovelaiEffort) {
+                imageNovelaiEffort.disabled = !supportsMedium;
+                if (!supportsMedium) imageNovelaiEffort.value = 'high';
+            }
+            const isMedium = supportsMedium && imageNovelaiEffort?.value === 'medium';
+            if (imageNovelaiSampler) {
+                imageNovelaiSampler.disabled = isMedium;
+                if (isMedium) {
+                    imageNovelaiSampler.value = 'k_euler_ancestral';
+                } else {
+                    const storedSampler = String(this.storage.get('phone-image-novelai-sampler') || 'k_euler').trim() || 'k_euler';
+                    if (Array.from(imageNovelaiSampler.options).some(option => option.value === storedSampler)) {
+                        imageNovelaiSampler.value = storedSampler;
+                    }
+                }
+            }
+            if (imageNovelaiSteps) {
+                imageNovelaiSteps.disabled = isMedium;
+                imageNovelaiSteps.value = isMedium
+                    ? '14'
+                    : String(this.storage.get('phone-image-steps') ?? 28);
+            }
+            if (imageNovelaiCfgRescale) {
+                imageNovelaiCfgRescale.disabled = isMedium;
+                imageNovelaiCfgRescale.value = isMedium
+                    ? '0'
+                    : String(this.storage.get('phone-image-cfg-rescale') ?? 0.2);
+            }
+            if (imageNovelaiEffortDesc) {
+                imageNovelaiEffortDesc.textContent = isMedium
+                    ? '固定 14 步、Euler Ancestral，不使用自定义负面提示。'
+                    : 'Medium 仅支持 NAI Diffusion 5 Full。';
+            }
             if (imageNovelaiSchedule) {
                 imageNovelaiSchedule.disabled = isV5;
                 imageNovelaiSchedule.title = isV5 ? 'NAI V5 当前固定使用 karras' : '';
@@ -7198,6 +7156,8 @@ export class SettingsApp {
                 'phone-image-x-height': 1024,
                 'phone-image-diary-width': 512,
                 'phone-image-diary-height': 512,
+                'phone-image-story-width': 832,
+                'phone-image-story-height': 1216,
                 'phone-image-width': 832,
                 'phone-image-height': 1216
             };
@@ -7211,6 +7171,8 @@ export class SettingsApp {
         };
         const getImageGenerationPresetSettings = () => ({
             novelaiModel: String(imageNovelaiModel?.value || '').trim() || 'nai-diffusion-4-5-full',
+            novelaiMode: String(imageNovelaiMode?.value || '').trim() || 'anime',
+            novelaiEffort: String(imageNovelaiEffort?.value || '').trim() || 'high',
             novelaiSampler: String(document.getElementById('phone-image-novelai-sampler')?.value || '').trim() || 'k_euler',
             novelaiSchedule: String(document.getElementById('phone-image-novelai-schedule')?.value || '').trim() || 'native',
             honeyWidth: readPresetNumber('phone-image-honey-width', 832, 64, 2048, true),
@@ -7223,6 +7185,8 @@ export class SettingsApp {
             xHeight: readPresetNumber('phone-image-x-height', 1024, 64, 2048, true),
             diaryWidth: readPresetNumber('phone-image-diary-width', 512, 64, 2048, true),
             diaryHeight: readPresetNumber('phone-image-diary-height', 512, 64, 2048, true),
+            storyWidth: readPresetNumber('phone-image-story-width', 832, 64, 2048, true),
+            storyHeight: readPresetNumber('phone-image-story-height', 1216, 64, 2048, true),
             width: readPresetNumber('phone-image-width', 832, 64, 2048, true),
             height: readPresetNumber('phone-image-height', 1216, 64, 2048, true),
             steps: readPresetNumber('phone-image-steps', 28, 1, 50, true),
@@ -7236,6 +7200,16 @@ export class SettingsApp {
                 const model = String(preset.novelaiModel || '').trim() || 'nai-diffusion-4-5-full';
                 if (imageNovelaiModel) imageNovelaiModel.value = model;
                 await this.storage.set('phone-image-novelai-model', model);
+            }
+            if (preset.novelaiMode) {
+                const value = String(preset.novelaiMode || '').trim().toLowerCase() === 'furry' ? 'furry' : 'anime';
+                if (imageNovelaiMode) imageNovelaiMode.value = value;
+                await this.storage.set('phone-image-novelai-mode', value);
+            }
+            if (preset.novelaiEffort) {
+                const value = String(preset.novelaiEffort || '').trim().toLowerCase() === 'medium' ? 'medium' : 'high';
+                if (imageNovelaiEffort) imageNovelaiEffort.value = value;
+                await this.storage.set('phone-image-novelai-effort', value);
             }
             if (preset.novelaiSampler) {
                 const value = String(preset.novelaiSampler || '').trim() || 'k_euler';
@@ -7256,6 +7230,7 @@ export class SettingsApp {
             await setPresetDimensionPair('phone-image-weibo-width', 'phone-image-weibo-height', preset.weiboWidth, preset.weiboHeight, 1024, 1024);
             await setPresetDimensionPair('phone-image-x-width', 'phone-image-x-height', preset.xWidth, preset.xHeight, 1024, 1024);
             await setPresetDimensionPair('phone-image-diary-width', 'phone-image-diary-height', preset.diaryWidth, preset.diaryHeight, 512, 512);
+            await setPresetDimensionPair('phone-image-story-width', 'phone-image-story-height', preset.storyWidth, preset.storyHeight, 832, 1216);
             await setPresetDimensionPair('phone-image-width', 'phone-image-height', preset.width, preset.height, 832, 1216);
             await setPresetNumber('phone-image-steps', preset.steps, 28, 1, 50, true);
             await setPresetNumber('phone-image-scale', preset.scale, 6, 0, 50, false);
@@ -7279,6 +7254,8 @@ export class SettingsApp {
             xHeight: readPresetNumber('phone-image-x-height', 1024, 64, 2048, true),
             diaryWidth: readPresetNumber('phone-image-diary-width', 512, 64, 2048, true),
             diaryHeight: readPresetNumber('phone-image-diary-height', 512, 64, 2048, true),
+            storyWidth: readPresetNumber('phone-image-story-width', 832, 64, 2048, true),
+            storyHeight: readPresetNumber('phone-image-story-height', 1216, 64, 2048, true),
             width: readPresetNumber('phone-image-width', 832, 64, 2048, true),
             height: readPresetNumber('phone-image-height', 1216, 64, 2048, true)
         });
@@ -7317,6 +7294,7 @@ export class SettingsApp {
             await setPresetDimensionPair('phone-image-weibo-width', 'phone-image-weibo-height', preset.weiboWidth, preset.weiboHeight, 1024, 1024);
             await setPresetDimensionPair('phone-image-x-width', 'phone-image-x-height', preset.xWidth, preset.xHeight, 1024, 1024);
             await setPresetDimensionPair('phone-image-diary-width', 'phone-image-diary-height', preset.diaryWidth, preset.diaryHeight, 512, 512);
+            await setPresetDimensionPair('phone-image-story-width', 'phone-image-story-height', preset.storyWidth, preset.storyHeight, 832, 1216);
             await setPresetDimensionPair('phone-image-width', 'phone-image-height', preset.width, preset.height, 832, 1216);
         };
         const fillOpenAIImagePresetSelect = (presets, activeId = '') => {
@@ -7797,6 +7775,8 @@ export class SettingsApp {
                 fixedPromptEnd: String(preset?.fixedPromptEnd || ''),
                 negativePrompt: String(preset?.negativePrompt || ''),
                 novelaiModel: String(preset?.novelaiModel || ''),
+                novelaiMode: String(preset?.novelaiMode || ''),
+                novelaiEffort: String(preset?.novelaiEffort || ''),
                 novelaiSampler: String(preset?.novelaiSampler || ''),
                 novelaiSchedule: String(preset?.novelaiSchedule || ''),
                 honeyWidth: preset?.honeyWidth,
@@ -7809,6 +7789,8 @@ export class SettingsApp {
                 xHeight: preset?.xHeight,
                 diaryWidth: preset?.diaryWidth,
                 diaryHeight: preset?.diaryHeight,
+                storyWidth: preset?.storyWidth,
+                storyHeight: preset?.storyHeight,
                 width: preset?.width,
                 height: preset?.height,
                 steps: preset?.steps,
@@ -7840,6 +7822,8 @@ export class SettingsApp {
                 xHeight: preset?.xHeight,
                 diaryWidth: preset?.diaryWidth,
                 diaryHeight: preset?.diaryHeight,
+                storyWidth: preset?.storyWidth,
+                storyHeight: preset?.storyHeight,
                 width: preset?.width,
                 height: preset?.height
             })).filter(preset => preset.name)
@@ -7886,6 +7870,8 @@ export class SettingsApp {
                 fixedPromptEnd: String(preset?.fixedPromptEnd || ''),
                 negativePrompt: readImportedNegativePrompt(preset),
                 novelaiModel: String(preset?.novelaiModel || preset?.model || '').trim(),
+                novelaiMode: String(preset?.novelaiMode || preset?.mode || '').trim(),
+                novelaiEffort: String(preset?.novelaiEffort || preset?.effort || '').trim(),
                 novelaiSampler: String(preset?.novelaiSampler || preset?.sampler || '').trim(),
                 novelaiSchedule: String(preset?.novelaiSchedule || preset?.schedule || '').trim(),
                 honeyWidth: preset?.honeyWidth,
@@ -7898,6 +7884,8 @@ export class SettingsApp {
                 xHeight: preset?.xHeight,
                 diaryWidth: preset?.diaryWidth,
                 diaryHeight: preset?.diaryHeight,
+                storyWidth: preset?.storyWidth,
+                storyHeight: preset?.storyHeight,
                 width: preset?.width,
                 height: preset?.height,
                 steps: preset?.steps,
@@ -7972,6 +7960,8 @@ export class SettingsApp {
                 xHeight: preset?.xHeight,
                 diaryWidth: preset?.diaryWidth,
                 diaryHeight: preset?.diaryHeight,
+                storyWidth: preset?.storyWidth,
+                storyHeight: preset?.storyHeight,
                 width: preset?.width,
                 height: preset?.height,
                 updatedAt: Date.now()
@@ -8740,7 +8730,7 @@ export class SettingsApp {
                             throw new Error(`${file.name} 不是有效的 JSON 文件`);
                         }
                         const defaultGroupName = String(file.name || '')
-                            .replace(/\.naiv4vibebundle\.json$/i, '')
+                            .replace(/\.naiv4vibe(?:bundle)?\.json$/i, '')
                             .replace(/\.json$/i, '')
                             .trim();
                         const parsed = parseNovelAIVibeGroupPayload(payload, {
@@ -9335,6 +9325,20 @@ export class SettingsApp {
             const model = String(e.target.value || '').trim() || 'nai-diffusion-4-5-full';
             e.target.value = model;
             await this.storage.set('phone-image-novelai-model', model);
+            if (model !== 'nai-diffusion-5-full') await this.storage.set('phone-image-novelai-effort', 'high');
+            syncNovelaiModelCapabilities();
+        });
+
+        imageNovelaiMode?.addEventListener('change', async (e) => {
+            const value = String(e.target.value || '').trim().toLowerCase() === 'furry' ? 'furry' : 'anime';
+            e.target.value = value;
+            await this.storage.set('phone-image-novelai-mode', value);
+        });
+
+        imageNovelaiEffort?.addEventListener('change', async (e) => {
+            const value = String(e.target.value || '').trim().toLowerCase() === 'medium' ? 'medium' : 'high';
+            e.target.value = value;
+            await this.storage.set('phone-image-novelai-effort', value);
             syncNovelaiModelCapabilities();
         });
 
@@ -10273,6 +10277,8 @@ export class SettingsApp {
             ['phone-image-x-height', 1024, 64, 2048, true],
             ['phone-image-diary-width', 512, 64, 2048, true],
             ['phone-image-diary-height', 512, 64, 2048, true],
+            ['phone-image-story-width', 832, 64, 2048, true],
+            ['phone-image-story-height', 1216, 64, 2048, true],
             ['phone-image-width', 832, 64, 2048, true],
             ['phone-image-height', 1216, 64, 2048, true],
             ['phone-image-steps', 28, 1, 50, true],
@@ -10295,6 +10301,8 @@ export class SettingsApp {
             'phone-image-x-height',
             'phone-image-diary-width',
             'phone-image-diary-height',
+            'phone-image-story-width',
+            'phone-image-story-height',
             'phone-image-width',
             'phone-image-height'
         ]);
@@ -10435,7 +10443,8 @@ export class SettingsApp {
                 { value: 's2.1-pro-free', label: 's2.1-pro-free（免费）' },
                 { value: 's2.1-pro', label: 's2.1-pro（付费）' },
                 { value: 's2-pro', label: 's2-pro（付费）' },
-                { value: 'drama-3-preview', label: 'drama-3-preview（预览）' }
+                { value: 's1', label: 's1' },
+                { value: 'drama-3', label: 'drama-3（需代理或中转）' }
             ],
             indextts: [
                 { value: 'index-tts2', label: 'index-tts2' }
@@ -10508,20 +10517,42 @@ export class SettingsApp {
             setProviderFieldVisible(ttsMainProviderOptions, provider !== 'volcengine');
             setProviderFieldVisible(ttsNimoRelaySetting, provider === 'nimo');
             setProviderFieldVisible(ttsNimoCloneSetting, provider === 'nimo');
+            setProviderFieldVisible(ttsFetchModelsBtn, provider === 'nimo' || provider === 'indextts');
+            const fishMode = this._getFishEndpointMode();
             if (ttsUrlPreset) {
                 const urlPresets = this._getTtsUrlPresetOptions(provider);
                 ttsUrlPreset.innerHTML = this._renderTtsUrlPresetOptions(provider);
                 ttsUrlPreset.disabled = urlPresets.length <= 1;
-                ttsUrlPreset.value = urlPresets.length === 1 ? urlPresets[0].value : '';
+                if (provider === 'fish') {
+                    ttsUrlPreset.value = fishMode === 'official'
+                        ? 'https://api.fish.audio/compat/v1/audio/speech'
+                        : '__fish_public__';
+                    if (ttsUrl) ttsUrl.placeholder = fishMode === 'official'
+                        ? 'Fish 官方接口地址'
+                        : '例如 https://公益站域名 或 https://公益站域名/v1';
+                } else {
+                    ttsUrlPreset.value = urlPresets.length === 1 ? urlPresets[0].value : '';
+                    if (ttsUrl) ttsUrl.placeholder = '例如 http://127.0.0.1:9001/api/clone';
+                }
             }
-            if (ttsMainKeyLabel) ttsMainKeyLabel.textContent = provider === 'indextts' ? 'API Key（可留空）' : 'API Key';
-            if (ttsKey) ttsKey.placeholder = provider === 'indextts' ? 'IndexTTS 本地无需填写' : 'MiniMax/OpenAI/Fish/MiMo API Key';
-            if (ttsVoiceLabel) ttsVoiceLabel.textContent = provider === 'indextts' ? '参考音频 / 音色 ID' : (provider === 'fish' ? 'Fish 音色 ID (reference_id)' : '音色 ID (Voice)');
-            if (ttsVoice) ttsVoice.placeholder = provider === 'indextts' ? '雨落版例如 demo_boy.wav 或 F:/voices/角色.wav' : (provider === 'fish' ? '例如 9a9cf47702da476aa4629e2506d4a857' : '');
+            if (ttsMainKeyLabel) ttsMainKeyLabel.textContent = provider === 'indextts'
+                ? 'API Key（可留空）'
+                : (provider === 'fish' ? (fishMode === 'public' ? '公益站 API Key' : 'Fish 官方 API Key') : 'API Key');
+            if (ttsKey) ttsKey.placeholder = provider === 'indextts'
+                ? 'IndexTTS 本地无需填写'
+                : (provider === 'fish' ? (fishMode === 'public' ? '填写公益站 Key' : '填写 Fish 官方 Key') : 'MiniMax/OpenAI/MiMo API Key');
+            if (ttsVoiceLabel) ttsVoiceLabel.textContent = provider === 'indextts'
+                ? '参考音频 / 音色 ID'
+                : (provider === 'fish' ? (fishMode === 'public' ? '公益站音色地址 / ID' : 'Fish 音色 ID (reference_id)') : '音色 ID (Voice)');
+            if (ttsVoice) ttsVoice.placeholder = provider === 'indextts'
+                ? '雨落版例如 demo_boy.wav 或 F:/voices/角色.wav'
+                : (provider === 'fish' ? (fishMode === 'public' ? '例如 voice-107' : '例如 9a9cf47702da476aa4629e2506d4a857') : '');
             setProviderFieldVisible(ttsVoiceHelp, provider === 'indextts' || provider === 'fish');
             if (ttsVoiceHelp) {
                 ttsVoiceHelp.textContent = provider === 'fish'
-                    ? '填写 Fish 音色库或复刻模型的 ID；仅使用本人或已获授权的声音。'
+                    ? (fishMode === 'public'
+                        ? '填写音色页面 /v/ 后面的地址，例如 voice-107；也可填写公益站支持的 UUID。'
+                        : '填写 Fish 音色库或复刻模型的 reference_id；仅使用本人或已获授权的声音。')
                     : '雨落版填写 resources/prompt_audio 内的文件名或参考音频绝对路径；旧兼容版填写 Voice。';
             }
             if (ttsModelsResult) {
@@ -10531,7 +10562,7 @@ export class SettingsApp {
                     ? '旧兼容版可拉取 /v1/models；雨落版使用 /api/clone，无需 API Key。'
                     : (provider === 'nimo'
                         ? 'MiMo 公益站可从当前站点 /v1/models 拉取可用模型。'
-                        : (provider === 'fish' ? '免费模型必须使用 s2.1-pro-free；请求会通过酒馆 /proxy 转发。' : ''));
+                        : (provider === 'fish' ? '支持 Fish 官方及公益站。公益站可填根地址、/v1 或完整接口，系统会自动识别并尝试可用接口；Drama 模型在 TT 中仍需可跨域的公益站或中转。' : ''));
                 ttsModelsResult.style.color = '#666';
             }
             if (ttsModelPreset) {
@@ -10694,6 +10725,34 @@ export class SettingsApp {
             await this.storage.set(`phone-tts-fallback-${safeGender}-provider`, provider);
             await this.storage.set(`phone-tts-fallback-${safeGender}-voice`, voice);
         };
+        const saveCurrentFishConnection = async () => {
+            if (getCurrentMainProviderFromForm() !== 'fish') return;
+            const mode = this._getFishEndpointMode();
+            const key = String(ttsKey?.value || '').trim();
+            await this.storage.set(this._getTtsProviderConfigKey('fish', `${mode}-key`), key);
+            if (mode === 'public') {
+                await this.storage.set(this._getTtsProviderConfigKey('fish', 'public-url'), String(ttsUrl?.value || '').trim());
+            }
+        };
+        const switchFishConnection = async (mode) => {
+            await saveCurrentFishConnection();
+            const safeMode = mode === 'public' ? 'public' : 'official';
+            await this.storage.set('phone-tts-main-provider', 'fish');
+            await this.storage.set('phone-tts-provider', 'fish');
+            await this.storage.set(this._getTtsProviderConfigKey('fish', 'endpoint-mode'), safeMode);
+            if (ttsProvider) ttsProvider.value = 'fish';
+            const nextUrl = this._getFishConnectionValue(safeMode, 'url');
+            const nextKey = this._getFishConnectionValue(safeMode, 'key');
+            if (ttsUrl) {
+                ttsUrl.value = nextUrl;
+                await setMainTtsProviderField('url', nextUrl, 'phone-tts-url');
+            }
+            if (ttsKey) {
+                ttsKey.value = nextKey;
+                await setMainTtsProviderField('key', nextKey, 'phone-tts-key');
+            }
+            refreshTtsPresetOptions();
+        };
         refreshTtsPresetOptions();
 
         if (ttsProvider) ttsProvider.addEventListener('change', async (e) => {
@@ -10701,8 +10760,12 @@ export class SettingsApp {
             await this.storage.set('phone-tts-provider', val);
             // 联动填充默认 URL 和模型
             const d = this._getTtsProviderDefaults(val);
-            const nextUrl = normalizeTtsProviderUrl(val, this._getTtsProviderValue(val, 'url') || d.url || '');
-            const nextKey = this._getTtsProviderValue(val, 'key') || '';
+            const nextUrl = val === 'fish'
+                ? this._getFishConnectionValue(this._getFishEndpointMode(), 'url')
+                : normalizeTtsProviderUrl(val, this._getTtsProviderValue(val, 'url') || d.url || '');
+            const nextKey = val === 'fish'
+                ? this._getFishConnectionValue(this._getFishEndpointMode(), 'key')
+                : (this._getTtsProviderValue(val, 'key') || '');
             const nextModel = this._getTtsProviderValue(val, 'model') || d.model || '';
             const nextVoice = this._getTtsProviderValue(val, 'voice') || d.voice || '';
             const nextAppId = this._getTtsProviderValue(val, 'app-id') || '';
@@ -10734,6 +10797,14 @@ export class SettingsApp {
         // 接口地址预设下拉 → 填入输入框
         if (ttsUrlPreset) ttsUrlPreset.addEventListener('change', async (e) => {
             const rawVal = e.target.value;
+            if (rawVal === '__fish_public__') {
+                await switchFishConnection('public');
+                return;
+            }
+            if (rawVal === 'https://api.fish.audio/compat/v1/audio/speech') {
+                await switchFishConnection('official');
+                return;
+            }
             if (rawVal === '__nimo_public__') {
                 await this.storage.set('phone-tts-main-provider', 'nimo');
                 await this.storage.set('phone-tts-provider', 'nimo');
@@ -10865,11 +10936,25 @@ export class SettingsApp {
             const nextModel = this._getTtsProviderValue(inferredProvider, 'model') || defaults.model || '';
             const nextVoice = this._getTtsProviderValue(inferredProvider, 'voice') || defaults.voice || '';
             await setMainTtsProviderField('url', nextUrl, 'phone-tts-url');
+            if (inferredProvider === 'fish') {
+                const mode = /api\.fish\.audio/i.test(nextUrl) ? 'official' : 'public';
+                await this.storage.set(this._getTtsProviderConfigKey('fish', 'endpoint-mode'), mode);
+                if (mode === 'public') {
+                    await this.storage.set(this._getTtsProviderConfigKey('fish', 'public-url'), nextUrl);
+                }
+            }
             if (ttsModel) { ttsModel.value = nextModel; await setMainTtsProviderField('model', nextModel, 'phone-tts-model'); }
             if (ttsVoice) { ttsVoice.value = nextVoice; await setMainTtsProviderField('voice', nextVoice, 'phone-tts-voice'); }
             refreshTtsPresetOptions();
         });
-        if (ttsKey) ttsKey.addEventListener('change', async (e) => { await setMainTtsProviderField('key', e.target.value, 'phone-tts-key'); });
+        if (ttsKey) ttsKey.addEventListener('change', async (e) => {
+            const value = String(e.target.value || '').trim();
+            if (getCurrentMainProviderFromForm() === 'fish') {
+                const mode = this._getFishEndpointMode();
+                await this.storage.set(this._getTtsProviderConfigKey('fish', `${mode}-key`), value);
+            }
+            await setMainTtsProviderField('key', value, 'phone-tts-key');
+        });
         if (ttsNimoRelayUrl) ttsNimoRelayUrl.addEventListener('change', async (e) => { await setNimoTtsField('relay-url', e.target.value); });
         if (ttsVolcKey) ttsVolcKey.addEventListener('change', async (e) => { await setVolcTtsField('key', e.target.value, 'phone-tts-key'); });
         if (ttsVolcAppId) ttsVolcAppId.addEventListener('change', async (e) => { await setVolcTtsField('app-id', e.target.value, 'phone-tts-volc-app-id'); });
@@ -12425,3 +12510,6 @@ export class SettingsApp {
         }
     }
 }
+
+
+
