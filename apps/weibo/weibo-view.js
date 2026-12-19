@@ -2741,12 +2741,19 @@ export class WeiboView {
             this._persistPostMediaTarget(posts, source, post);
             this._refreshPostMediaUI(postId);
 
-            const generationContext = await this._buildWeiboImageGenerationContext(parsedMedia, generationPromptText);
+            const useBaiBai = resolvedImageProvider === 'baibai';
+            const generationContext = await this._buildWeiboImageGenerationContext(parsedMedia, generationPromptText, useBaiBai);
             const result = await imageManager.generate({
                 app: 'weibo',
                 prompt: generationContext.prompt,
                 novelAIReferences: generationContext.references,
-                referenceImages: generationContext.references
+                referenceImages: generationContext.references,
+                ...(useBaiBai ? {
+                    provider: 'baibai',
+                    baibaiScenePrompt: generationPromptText,
+                    baibaiCharacters: generationContext.characters,
+                    nl: displayDescription
+                } : {})
             });
             const rawImageUrl = String(result?.imageUrl || result?.imageData || '').trim();
             const imageUrl = await this._persistWeiboGeneratedImage(rawImageUrl, {
@@ -4243,7 +4250,7 @@ export class WeiboView {
         return dataUrl.startsWith('data:image/') ? dataUrl : '';
     }
 
-    async _buildWeiboImageGenerationContext(parsedMedia = {}, promptText = '') {
+    async _buildWeiboImageGenerationContext(parsedMedia = {}, promptText = '', useBaiBai = false) {
         const parsedPrompt = this._parsePromptDescriptionPair(promptText);
         const basePrompt = String(parsedPrompt.prompt || promptText || '').trim();
         const referenceNames = Array.isArray(parsedMedia?.referenceNames)
@@ -4261,6 +4268,7 @@ export class WeiboView {
         }
         const contacts = wechatData?.getContacts?.() || [];
         const identityTagGroups = [];
+        const characters = [];
         const referenceTasks = [];
         const skippedNames = [];
         const seenContacts = new Set();
@@ -4283,6 +4291,10 @@ export class WeiboView {
 
             const contactTags = String(contact?.naiPromptTags || contact?.imageTags || '').trim();
             if (contactTags) identityTagGroups.push(contactTags);
+            if (useBaiBai) {
+                characters.push(contact);
+                return;
+            }
 
             const referenceImage = String(contact?.naiReferenceImage || contact?.referenceImage || '').trim();
             const referenceEnabled = contact?.naiReferenceEnabled !== false
@@ -4316,6 +4328,7 @@ export class WeiboView {
             const userInfo = wechatData?.getUserInfo?.() || {};
             const userTags = String(userInfo?.naiPromptTags || userInfo?.imageTags || '').trim();
             if (userTags) identityTagGroups.push(userTags);
+            if (useBaiBai) characters.push(userInfo);
         }
 
         const referenceResults = await Promise.all(referenceTasks);
@@ -4341,7 +4354,8 @@ export class WeiboView {
 
         return {
             prompt: this._mergeWeiboImageTags(...identityTagGroups, basePrompt),
-            references
+            references,
+            ...(useBaiBai ? { characters } : {})
         };
     }
 

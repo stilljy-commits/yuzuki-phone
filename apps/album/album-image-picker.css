@@ -65,9 +65,15 @@
     border-radius: 6px 6px 0 0 !important;
 }
 
-#phone-panel-content .phone-screen .album-image-source-option:nth-of-type(2) {
+#phone-panel-content .phone-screen .album-image-source-option:last-of-type,
+#phone-panel-content .phone-screen .album-image-source-sheet > .album-image-source-option:has(+ .album-image-source-cancel) {
     border-bottom: 0 !important;
     border-radius: 0 0 6px 6px !important;
+}
+
+#phone-panel-content .phone-screen .album-image-source-folders {
+    max-height: min(50vh, 315px);
+    overflow-y: auto;
 }
 
 #phone-panel-content .phone-screen .album-image-source-option i {

@@ -13,7 +13,7 @@
 // 微博APP - 主控制器
 // ========================================
 import { WeiboData } from './weibo-data.js?v=20261002-social-emoji';
-import { WeiboView } from './weibo-view.js?v=20261002-social-emoji';
+import { WeiboView } from './weibo-view.js?v=baibai';
 
 export class WeiboApp {
     constructor(phoneShell, storage) {

@@ -11,6 +11,7 @@
  * ======================================================== */
 
 import { decompress as decompressZstd } from '../assets/vendor/fzstd.js';
+import { BAIBAI_IMAGE_ENABLED_KEY, generateWithBaiBai, getBaiBaiImageStatus } from './baibai-image.js';
 
 const NOVELAI_QUEUE_POLL_MS = 3000;
 const NOVELAI_QUEUE_WAIT_MS = 30 * 60 * 1000;
@@ -1101,8 +1102,13 @@ export class ImageGenerationManager {
     resolveProvider(overrides = {}) {
         const explicitProvider = String(overrides.provider || '').trim().toLowerCase();
         if (explicitProvider) return explicitProvider;
+        if (this.usesBaiBai()) return 'baibai';
         const appKey = String(overrides.app || '').trim().toLowerCase();
         return this.getBoundProviderForApp(appKey) || String(this._get('phone-image-provider', 'novelai')).trim() || 'novelai';
+    }
+
+    usesBaiBai() {
+        return this._getBool(BAIBAI_IMAGE_ENABLED_KEY, false);
     }
 
     getSizeForApp(app = '') {
@@ -1130,6 +1136,16 @@ export class ImageGenerationManager {
     getConfig(overrides = {}) {
         const provider = this.resolveProvider(overrides);
         const appKey = String(overrides.app || '').trim().toLowerCase();
+        if (provider === 'baibai') {
+            const status = getBaiBaiImageStatus();
+            return {
+                ...this.getSizeForApp(appKey),
+                provider,
+                model: String(status.model || ''),
+                configured: status.configured === true,
+                enabled: overrides.enabled ?? this._getBool('phone-image-enabled', false)
+            };
+        }
         const legacySiliconflowKey = String(this._get('siliconflow_api_key', '') || '').trim();
         const legacySiliconflowModel = String(this._get('image_generation_model', '') || '').trim();
         const rawSize = this.getSizeForApp(appKey);
@@ -1279,6 +1295,11 @@ export class ImageGenerationManager {
     }
 
     async generate(options = {}) {
+        if (this.resolveProvider(options) === 'baibai') {
+            const enabled = options.enabled ?? this._getBool('phone-image-enabled', false);
+            if (!enabled && options.ignoreEnabled !== true) throw new Error('生图功能未启用');
+            return generateWithBaiBai(options, this.getSizeForApp(options.app), (prompt, app) => this.translatePromptToEnglish(prompt, app));
+        }
         const config = this.getConfig(options);
         // 公开接口的额外负面词在读取预设后追加，避免作为配置覆盖项替换用户负面词。
         if (typeof options.additionalNegativePrompt === 'string') {

@@ -1,10 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import test from 'node:test';
-
-const pickerSource = fs.readFileSync(new URL('../apps/album/album-image-picker.js', import.meta.url), 'utf8');
-const pickerModuleUrl = `data:text/javascript;base64,${Buffer.from(pickerSource).toString('base64')}`;
-const { AlbumImagePicker } = await import(pickerModuleUrl);
+import { AlbumImagePicker } from '../apps/album/album-image-picker.js';
 const settingsSource = fs.readFileSync(new URL('../apps/settings/settings-app.js', import.meta.url), 'utf8');
 
 function renderWithPicker(method, options) {

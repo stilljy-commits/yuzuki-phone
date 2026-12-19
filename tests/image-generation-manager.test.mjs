@@ -1,15 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import test from 'node:test';
-
-const source = fs
-    .readFileSync(new URL('../config/image-generation-manager.js', import.meta.url), 'utf8')
-    .replace(
-        "import { decompress as decompressZstd } from '../assets/vendor/fzstd.js';",
-        'const decompressZstd = () => new Uint8Array();'
-    );
-const moduleUrl = `data:text/javascript;base64,${Buffer.from(source).toString('base64')}`;
-const { ImageGenerationManager } = await import(moduleUrl);
+import { ImageGenerationManager } from '../config/image-generation-manager.js';
 const manager = new ImageGenerationManager(null);
 const settingsSource = fs.readFileSync(new URL('../apps/settings/settings-app.js', import.meta.url), 'utf8');
 

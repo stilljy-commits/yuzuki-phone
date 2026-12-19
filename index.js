@@ -45,7 +45,7 @@ import {
 import { parseWechatVoiceContent } from './apps/wechat/voice-text.js?v=20261204-integration171';
 import { parseWechatFile, formatWechatFile, tokenizeWechatFiles } from './apps/wechat/file-message.js';
 import { StoryImageAutoScheduler } from './apps/album/story-image-auto-scheduler.js';
-import { createPublicImageAPI } from './config/public-image-api.js?v=1';
+import { createPublicImageAPI } from './config/public-image-api.js?v=1-baibai';
 import { buildInlineReplyWechatList } from './apps/wechat/inline-reply-order.js';
 import {
     combineMofoBeautifyTemplate,
@@ -55,18 +55,18 @@ import {
 } from './apps/mofo/mofo-renderer.js';
 
 const ST_PHONE_BASE_URL = new URL('./', import.meta.url).href;
-const ST_PHONE_VERSION = '1.7.1-p2';
+const ST_PHONE_VERSION = '1.7.1-p3';
 const ST_PHONE_CSS_REVISION = '20261118-online-group-invitation';
 const ST_PHONE_APP_SWIPE_REVISION = '20261002-wechat-chat-return';
 const ST_PHONE_ALBUM_MODULE_REVISION = '20261114-stable-picture-icons';
-const ST_PHONE_WECHAT_MODULE_REVISION = '20261204-active-voice-p2';
+const ST_PHONE_WECHAT_MODULE_REVISION = '20261204-active-voice-p2-baibai';
 const ST_PHONE_WEIBO_MODULE_REVISION = '20261002-first-return-guard';
 const ST_PHONE_X_MODULE_REVISION = '20261010-publish-guard';
 const ST_PHONE_HONEY_ASSET_REVISION = '20261003-theme-media-recovery';
 const ST_PHONE_WANGXIANG_MODULE_REVISION = '20261106-cleanup-actions';
 const ST_PHONE_GLOBAL_CSS_URL = new URL(`./phone.css?v=${ST_PHONE_VERSION}&r=${ST_PHONE_CSS_REVISION}`, import.meta.url).href;
 const ST_PHONE_REGULAR_FONT_URL = new URL('./assets/vendor/fontawesome/fa-regular-400.woff2', import.meta.url).href;
-const ST_PHONE_HONEY_MODULE_URL = new URL(`./apps/honey/honey-app.js?v=${ST_PHONE_VERSION}&r=${ST_PHONE_HONEY_ASSET_REVISION}`, import.meta.url).href;
+const ST_PHONE_HONEY_MODULE_URL = new URL(`./apps/honey/honey-app.js?v=${ST_PHONE_VERSION}&r=${ST_PHONE_HONEY_ASSET_REVISION}-baibai`, import.meta.url).href;
 const ST_PHONE_HONEY_CSS_URL = new URL(`./apps/honey/honey.css?v=${ST_PHONE_VERSION}&r=${ST_PHONE_HONEY_ASSET_REVISION}`, import.meta.url).href;
 const ST_PHONE_HONEY_THEME_URL = new URL('./apps/honey/honeyzt.png', import.meta.url).href;
 const ST_PHONE_GAMES_MODULE_URL = new URL(`./apps/games/games-app.js?v=${ST_PHONE_VERSION}&r=${ST_PHONE_APP_SWIPE_REVISION}`, import.meta.url).href;
@@ -167,11 +167,11 @@ const WECHAT_OFFLINE_INTEROP_PREFERENCE_SUFFIX = '-interop-preference';
 const WECHAT_MESSAGE_SOUND_URL = new URL('./assets/sounds/iphone-message-notification.mp3', ST_PHONE_BASE_URL).href;
 const ST_PHONE_CURRENT_UPDATE = {
     version: ST_PHONE_VERSION,
-    date: '2026-12-05',
+    date: '2026-12-20',
     items: [
-        "【新增】单聊顶部可点头像打开人物详情，空白聊天也能访问。",
-        "【优化】人物详情右上角可查看当前音色、试听和切换豆包音色。",
-        "【优化】音色列表显示各作品当前手动绑定的角色，按绑定人数从多到少排序。换绑或解绑后，旧音色会移除该角色。"
+        "【新增】全局生图设置可选择柏宝绘出图，使用柏宝绘的模型、工作流和尺寸。",
+        "【新增】人物出图优先使用柚月资料，柏宝绘匹配到同一人物时补充缺项。",
+        "【新增】微信好友头像和个人头像可从柏宝绘相册选择并裁剪。"
     ]
 };
 
@@ -1495,7 +1495,7 @@ if (window.GGP_Loaded) {
             import('./config/time-manager.js'),    // 👈 取消懒加载
         import('./config/prompt-manager.js?v=20261120-call-end-example'),  // 👈 取消懒加载
             import('./config/tts-manager.js?v=20260607-mimo-relay-worker'),
-        import('./config/image-generation-manager.js?v=20261114-public-image-api'),
+        import('./config/image-generation-manager.js?v=baibai'),
             import('./config/worldbook-manager.js?v=20261021-worldbook-lazy-load')
         ]);
 
@@ -1572,7 +1572,7 @@ if (window.GGP_Loaded) {
     // 🔥 按需加载设置模块
     async function loadSettingsModule() {
         if (!SettingsApp) {
-            const module = await import(`./apps/settings/settings-app.js?v=${ST_PHONE_VERSION}&r=${ST_PHONE_APP_SWIPE_REVISION}-20261118-icon-upload-preview`);
+            const module = await import(`./apps/settings/settings-app.js?v=${ST_PHONE_VERSION}&r=${ST_PHONE_APP_SWIPE_REVISION}-baibai`);
             SettingsApp = module.SettingsApp;
         }
         return SettingsApp;
@@ -2201,7 +2201,7 @@ if (window.GGP_Loaded) {
             window.VirtualPhone.honeyApp.attachRuntime?.(phoneShell, storage);
             return window.VirtualPhone.honeyApp;
         }
-        const module = await import(`./apps/honey/honey-app.js?v=${ST_PHONE_VERSION}&r=${ST_PHONE_HONEY_ASSET_REVISION}`);
+        const module = await import(ST_PHONE_HONEY_MODULE_URL);
         if (!window.VirtualPhone) window.VirtualPhone = {};
         if (!window.VirtualPhone.honeyApp) {
             window.VirtualPhone.honeyApp = new module.HoneyApp(phoneShell, storage);
@@ -8716,7 +8716,7 @@ if (window.GGP_Loaded) {
 
             let paymentView = null;
             if (data.messages.some(message => message.type === 'payment_action')) {
-                const { ChatView } = await import('./apps/wechat/chat-view.js?v=20261120-offline-payments');
+                const { ChatView } = await import('./apps/wechat/chat-view.js?v=baibai');
                 if (getCurrentTavernConversationIdentity() !== conversationId) return;
                 paymentView = Object.create(ChatView.prototype);
                 paymentView.app = { wechatData, currentChat: chat };
@@ -12300,7 +12300,7 @@ if (window.GGP_Loaded) {
                             phoneShell?.showNotification('错误', '音乐模块加载失败', '❌');
                         });
                 } else if (appId === 'weibo') {
-                    import(`./apps/weibo/weibo-app.js?v=${ST_PHONE_VERSION}&r=${ST_PHONE_WEIBO_MODULE_REVISION}`)
+                    import(`./apps/weibo/weibo-app.js?v=${ST_PHONE_VERSION}&r=${ST_PHONE_WEIBO_MODULE_REVISION}-baibai`)
                         .then(module => {
                             if (currentApp !== 'weibo') return;
                             try {

@@ -1,5 +1,5 @@
 // 第三方插件生图契约 v1。内部管理器可变更，公开输入和返回值保持兼容。
-const PROVIDERS = new Set(['novelai', 'openai', 'siliconflow', 'sd', 'comfyui']);
+const PROVIDERS = new Set(['novelai', 'openai', 'siliconflow', 'sd', 'comfyui', 'baibai']);
 
 function apiError(code, message) {
     const error = new Error(message);
@@ -23,7 +23,8 @@ export function createPublicImageAPI(getManager, fetchImage = (...args) => globa
             let code = '';
             if (!config.enabled) code = 'DISABLED';
             else if (!PROVIDERS.has(config.provider)) code = 'UNSUPPORTED_PROVIDER';
-            else if (!['sd', 'comfyui'].includes(config.provider) && !config.apiKey) code = 'NOT_CONFIGURED';
+            else if (config.provider === 'baibai' && !config.configured) code = 'NOT_CONFIGURED';
+            else if (!['sd', 'comfyui', 'baibai'].includes(config.provider) && !config.apiKey) code = 'NOT_CONFIGURED';
             else if (config.provider === 'sd' && !config.sdUrl) code = 'NOT_CONFIGURED';
             else if (config.provider === 'comfyui' && !config.comfyuiUrl) code = 'NOT_CONFIGURED';
             else if (config.provider === 'novelai' && config.site === 'public' && !config.publicUrl) code = 'NOT_CONFIGURED';

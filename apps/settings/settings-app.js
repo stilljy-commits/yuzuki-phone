@@ -34,6 +34,7 @@ import {
     normalizePhoneContextLimit
 } from '../../config/context-settings.js';
 import { parseNovelAIVibeGroupPayload } from '../../config/novelai-vibe-import.js';
+import { BAIBAI_IMAGE_ENABLED_KEY, getBaiBaiImageStatus } from '../../config/baibai-image.js';
 
 const DEFAULT_DOUBAO_CLONE_WORKER_URL = '';
 const DEFAULT_MIMO_TTS_RELAY_URL = '';
@@ -4277,6 +4278,7 @@ export class SettingsApp {
     renderImageGenerationSection() {
         const provider = String(this.storage.get('phone-image-provider') || 'novelai').trim() || 'novelai';
         const enabled = this.storage.get('phone-image-enabled') === true || this.storage.get('phone-image-enabled') === 'true';
+        const useBaiBai = [true, 'true'].includes(this.storage.get(BAIBAI_IMAGE_ENABLED_KEY));
         const novelaiKey = this._getImageSiteApiKey('novelai', 'official');
         const novelaiPublicKey = this._getImageSiteApiKey('novelai', 'public');
         const novelaiCustomKey = this._getImageSiteApiKey('novelai', 'custom');
@@ -4534,9 +4536,21 @@ export class SettingsApp {
                     </label>
                 </div>
 
+                <div class="setting-item setting-toggle">
+                    <div>
+                        <div class="setting-label">使用柏宝绘出图</div>
+                        <div class="setting-desc">开启后，手机常规出图使用柏宝绘的渠道、模型和尺寸。</div>
+                        <div class="setting-desc" id="phone-image-baibai-status" aria-live="polite"></div>
+                    </div>
+                    <label class="toggle-switch">
+                        <input type="checkbox" id="phone-image-use-baibai" ${useBaiBai ? 'checked' : ''}>
+                        <span class="toggle-slider"></span>
+                    </label>
+                </div>
+
                 <div class="setting-item">
                     <div style="display: flex; align-items: center; justify-content: space-between;">
-                        <span style="font-size: 14px; color: #000;">生图供应商</span>
+                        <span style="font-size: 14px; color: #000;">手机生图供应商</span>
                         <select id="phone-image-provider" style="width: 150px; height: 30px; padding: 0 8px; border: 1px solid #e0e0e0; border-radius: 8px; font-size: 12px; background: #fafafa;">
                             <option value="novelai" ${provider === 'novelai' ? 'selected' : ''}>NovelAI / NAI</option>
                             <option value="openai" ${provider === 'openai' ? 'selected' : ''}>GPT / OpenAI兼容</option>
@@ -6891,6 +6905,8 @@ export class SettingsApp {
 
         // 🖼️ 全局生图配置
         const imageEnabled = document.getElementById('phone-image-enabled');
+        const imageUseBaiBai = document.getElementById('phone-image-use-baibai');
+        const imageBaiBaiStatus = document.getElementById('phone-image-baibai-status');
         const imageProvider = document.getElementById('phone-image-provider');
         const imageNovelaiSection = document.getElementById('phone-image-novelai-section');
         const imageOpenaiSection = document.getElementById('phone-image-openai-section');
@@ -8589,6 +8605,20 @@ export class SettingsApp {
 
         imageEnabled?.addEventListener('change', async (e) => {
             await this.storage.set('phone-image-enabled', !!e.target.checked);
+        });
+
+        const refreshBaiBaiStatus = () => {
+            if (!imageBaiBaiStatus) return;
+            const status = getBaiBaiImageStatus();
+            const backendLabel = status.backend === 'nai' ? 'NovelAI' : status.backend === 'comfyui' ? 'ComfyUI' : status.backend;
+            imageBaiBaiStatus.textContent = status.configured
+                ? ['柏宝绘已就绪', backendLabel, status.model].filter(Boolean).join(' · ')
+                : (status.reason || '柏宝绘的生图后端尚未配置。');
+        };
+        refreshBaiBaiStatus();
+        imageUseBaiBai?.addEventListener('change', async (e) => {
+            await this.storage.set(BAIBAI_IMAGE_ENABLED_KEY, e.currentTarget.checked);
+            refreshBaiBaiStatus();
         });
 
         imageProvider?.addEventListener('change', async (e) => {

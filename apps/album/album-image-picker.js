@@ -5,6 +5,8 @@
  * Copyright (c) yuzuki. All rights reserved.
  * ======================================================== */
 
+import { getBaiBaiGalleryFolders, getBaiBaiGalleryImages } from '../../config/baibai-image.js';
+
 export class AlbumImagePicker {
     constructor(albumData) {
         this.albumData = albumData;
@@ -18,7 +20,7 @@ export class AlbumImagePicker {
         const link = document.createElement('link');
         link.id = 'album-image-picker-css';
         link.rel = 'stylesheet';
-        link.href = new URL('./album-image-picker.css?v=1.1.0', import.meta.url).href;
+        link.href = new URL('./album-image-picker.css?v=baibai', import.meta.url).href;
         document.head.appendChild(link);
     }
 
@@ -32,10 +34,14 @@ export class AlbumImagePicker {
             overlay.innerHTML = `
                 <div class="album-image-source-sheet" role="dialog" aria-modal="true" aria-label="${this._escapeAttr(title)}">
                     <div class="album-image-source-title">${this._escapeHtml(title)}</div>
-                    <button type="button" class="album-image-source-option" data-image-source="album">
+                    ${options.allowAlbum === false ? '' : `<button type="button" class="album-image-source-option" data-image-source="album">
                         <i class="fa-regular fa-images" aria-hidden="true"></i>
                         <span>${this._escapeHtml(albumLabel)}</span>
-                    </button>
+                    </button>`}
+                    ${options.allowBaiBai ? `<button type="button" class="album-image-source-option" data-image-source="baibai">
+                        <i class="fa-solid fa-images" aria-hidden="true"></i>
+                        <span>从柏宝绘相册选择</span>
+                    </button>` : ''}
                     <button type="button" class="album-image-source-option" data-image-source="device">
                         <i class="fa-solid fa-arrow-up-from-bracket" aria-hidden="true"></i>
                         <span>${this._escapeHtml(deviceLabel)}</span>
@@ -59,11 +65,12 @@ export class AlbumImagePicker {
 
     chooseImage(options = {}) {
         this.loadCSS();
-        const images = this.albumData?.getImages?.() || [];
+        const images = options.group?.images || this.albumData?.getImages?.() || [];
         if (images.length === 0) return Promise.resolve(null);
-        this._activeSource = 'all';
+        this._activeSource = options.group?.key || 'all';
         const pickerOptions = {
-            title: String(options.title || '选择头像').trim() || '选择头像'
+            title: String(options.title || '选择头像').trim() || '选择头像',
+            group: options.group
         };
 
         return this._open((overlay) => {
@@ -71,19 +78,62 @@ export class AlbumImagePicker {
         });
     }
 
+    async chooseBaiBaiImage(contact = {}) {
+        const mount = this._getMount();
+        const folders = await getBaiBaiGalleryFolders(contact);
+        if (!mount.isConnected || mount !== this._getMount()) return null;
+        if (!folders.length) throw new Error('柏宝绘相册还没有角色照片。');
+        const folder = folders.length === 1 ? folders[0] : await this._chooseBaiBaiFolder(folders);
+        if (!folder) return null;
+        const images = await getBaiBaiGalleryImages(folder.key);
+        if (!mount.isConnected || mount !== this._getMount()) return null;
+        if (!images.length) throw new Error('这个柏宝绘相册里没有可用的图片。');
+        return this.chooseImage({
+            title: '柏宝绘相册',
+            group: { key: 'baibai', label: folder.label, images }
+        });
+    }
+
+    _chooseBaiBaiFolder(folders) {
+        this.loadCSS();
+        return this._open(overlay => {
+            overlay.className = 'album-image-picker-overlay album-image-source-overlay';
+            overlay.innerHTML = `
+                <div class="album-image-source-sheet" role="dialog" aria-modal="true" aria-label="柏宝绘相册">
+                    <div class="album-image-source-title">选择柏宝绘相册</div>
+                    <div class="album-image-source-folders">
+                        ${folders.map((folder, index) => `
+                            <button type="button" class="album-image-source-option" data-folder-index="${index}">
+                                <i class="fa-regular fa-folder" aria-hidden="true"></i>
+                                <span>${this._escapeHtml(folder.label)}</span>
+                            </button>
+                        `).join('')}
+                    </div>
+                    <button type="button" class="album-image-source-cancel" data-image-picker-close>取消</button>
+                </div>
+            `;
+            overlay.onclick = event => {
+                const selected = event.target.closest('[data-folder-index]');
+                if (selected) this._close(folders[Number(selected.dataset.folderIndex)] || null);
+                else if (event.target === overlay || event.target.closest('[data-image-picker-close]')) this._close(null);
+            };
+        });
+    }
+
     _renderImagePicker(overlay, images, options = {}) {
         const title = String(options.title || '选择头像').trim() || '选择头像';
-        const allGroups = this.albumData?.groupImagesBySource?.(images) || [];
+        const { group: externalGroup } = options;
+        const allGroups = externalGroup ? [externalGroup] : (this.albumData?.groupImagesBySource?.(images) || []);
         if (this._activeSource !== 'all' && !allGroups.some(group => group.key === this._activeSource)) {
             this._activeSource = 'all';
         }
         const visibleImages = this._activeSource === 'all'
             ? images
             : images.filter(image => image.sourceKey === this._activeSource);
-        const visibleGroups = this.albumData?.groupImagesBySource?.(visibleImages) || [];
-        const activeLabel = this._activeSource === 'all'
+        const visibleGroups = externalGroup ? allGroups : (this.albumData?.groupImagesBySource?.(visibleImages) || []);
+        const activeLabel = externalGroup?.label || (this._activeSource === 'all'
             ? '全部来源'
-            : (this.albumData?.getSourceDefinition?.(this._activeSource)?.label || '全部来源');
+            : (this.albumData?.getSourceDefinition?.(this._activeSource)?.label || '全部来源'));
         const menuOptions = [
             { key: 'all', label: '全部来源', icon: 'fa-images', images },
             ...allGroups
@@ -97,12 +147,12 @@ export class AlbumImagePicker {
                         <i class="fa-solid fa-xmark" aria-hidden="true"></i>
                     </button>
                     <div class="album-image-picker-title">${this._escapeHtml(title)}</div>
-                    <button type="button" class="album-image-picker-filter" aria-haspopup="menu" aria-expanded="false">
+                    ${externalGroup ? '' : `<button type="button" class="album-image-picker-filter" aria-haspopup="menu" aria-expanded="false">
                         <span>${this._escapeHtml(activeLabel)}</span>
                         <i class="fa-solid fa-chevron-down" aria-hidden="true"></i>
-                    </button>
+                    </button>`}
                 </header>
-                <div class="album-image-picker-popover" aria-hidden="true">
+                ${externalGroup ? '' : `<div class="album-image-picker-popover" aria-hidden="true">
                     <button type="button" class="album-image-picker-popover-backdrop" data-picker-source-close aria-label="关闭来源筛选"></button>
                     <div class="album-image-picker-menu" role="menu" aria-label="照片来源">
                         ${menuOptions.map(option => `
@@ -114,7 +164,7 @@ export class AlbumImagePicker {
                             </button>
                         `).join('')}
                     </div>
-                </div>
+                </div>`}
                 <div class="album-image-picker-content">
                     <div class="album-image-picker-summary">${this._escapeHtml(activeLabel)} · ${visibleImages.length} 张</div>
                     <div class="album-image-picker-sections">
@@ -136,7 +186,7 @@ export class AlbumImagePicker {
                                             const index = images.indexOf(image);
                                             return `
                                                 <button type="button" class="album-image-picker-tile" data-album-image-index="${index}" aria-label="选择图片 ${this._escapeAttr(image.filename)}">
-                                                    <img src="${this._escapeAttr(image.src)}" alt="">
+                                                    <img src="${this._escapeAttr(image.src)}" alt=""${externalGroup ? ' loading="lazy"' : ''}>
                                                 </button>
                                             `;
                                         }).join('')}
@@ -212,12 +262,16 @@ export class AlbumImagePicker {
         this._close(null);
     }
 
+    _getMount() {
+        return document.querySelector('.phone-view-current')
+            || document.querySelector('#phone-panel-content .phone-screen')
+            || document.body;
+    }
+
     _open(renderOverlay) {
         this._close(null);
         return new Promise((resolve) => {
-            const mount = document.querySelector('.phone-view-current')
-                || document.querySelector('#phone-panel-content .phone-screen')
-                || document.body;
+            const mount = this._getMount();
             const overlay = document.createElement('div');
             this._activeOverlay = overlay;
             this._activeResolve = resolve;

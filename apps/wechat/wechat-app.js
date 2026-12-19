@@ -10,9 +10,9 @@
  * Copyright (c) yuzuki. All rights reserved.
  * ======================================================== */
 // 微信APP主程序
-import { ChatView } from './chat-view.js?v=20261204-integration171';
-import { ContactsView } from './contacts-view.js?v=20261204-active-voice-p2';
-import { MomentsView } from './moments-view.js?v=20261118-compose-stable-surfaces';
+import { ChatView } from './chat-view.js?v=baibai';
+import { ContactsView } from './contacts-view.js?v=baibai';
+import { MomentsView } from './moments-view.js?v=baibai';
 import { WechatData } from './wechat-data.js?v=20261204-active-voice-p2';
 import { readImportantCharacterDatabase } from './character-database.js?v=20261204-integration171';
 import { normalizeWechatUserAvatar } from './user-avatar.js';
@@ -21,6 +21,7 @@ import { getWechatReadablePalette } from './readable-colors.js?v=20261109-readab
 import { bindPhoneColorPickers } from '../../phone/color-picker.js';
 import { normalizePhoneHexColor } from '../../config/phone-colors.js';
 import { ImageCropper } from '../settings/image-cropper.js?v=20261204-integration171';
+import { AlbumImagePicker } from '../album/album-image-picker.js?v=baibai';
 import { formatWechatChatListTime } from './chat-list-time.js?v=20260717-wechat-list-time';
 import {
     DEFAULT_WECHAT_CHAT_STYLE_ID,
@@ -9293,16 +9294,12 @@ export class WechatApp {
         // ==================================================
         // 📸 头像上传
         // ==================================================
-        document.getElementById('upload-user-avatar-btn')?.addEventListener('click', () => {
-            document.getElementById('user-avatar-upload').click();
-        });
-
-        document.getElementById('user-avatar-upload')?.addEventListener('change', async (e) => {
-            const file = e.target.files[0];
-            if (!file) return;
-            e.target.value = '';
-
-            if (file.size > 5 * 1024 * 1024) {
+        const userAvatarButton = document.getElementById('upload-user-avatar-btn');
+        const userAvatarInput = document.getElementById('user-avatar-upload');
+        const profileData = this.wechatData;
+        const uploadUserAvatar = async (source) => {
+            const fromGallery = typeof source === 'string';
+            if (!fromGallery && source.size > 5 * 1024 * 1024) {
                 this.phoneShell.showNotification('提示', '图片太大，请选择小于5MB的图片', '⚠️');
                 return;
             }
@@ -9314,35 +9311,52 @@ export class WechatApp {
                     outputWidth: 512,
                     outputHeight: 512,
                     quality: 0.92,
-                    maxFileSize: 5 * 1024 * 1024
+                    maxFileSize: (fromGallery ? 25 : 5) * 1024 * 1024
                 });
-                const croppedImage = await cropper.open(file);
-
-                const preview = document.getElementById('user-avatar-preview');
-                if (preview) {
-                    preview.innerHTML = `<img src="${croppedImage}" style="width:100%;height:100%;object-fit:cover;">`;
-                }
+                const croppedImage = fromGallery ? await cropper.openUrl(source) : await cropper.open(source);
+                if (!userAvatarButton?.isConnected || this.wechatData !== profileData) return;
 
                 this.phoneShell.showNotification('处理中', '正在上传头像...', '⏳');
 
                 const imageManager = window.VirtualPhone?.imageManager;
                 const finalUrl = await imageManager?.uploadDataUrl?.(croppedImage, 'wechat_avatar');
                 if (!finalUrl) throw new Error('图片上传管理器未初始化');
-                if (finalUrl) {
-                    const oldAvatar = String(this.wechatData.getUserInfo()?.avatar || '').trim();
-                    this.wechatData.updateUserInfo({ avatar: finalUrl });
-                    if (oldAvatar && oldAvatar !== finalUrl) {
-                        const cleanupTask = window.VirtualPhone?.imageManager?.deleteManagedBackgroundByPath?.(oldAvatar, { quiet: true, skipIfReferenced: true });
-                        cleanupTask?.catch?.(() => { });
-                    }
-                    this.phoneShell.showNotification('成功', '头像已上传并保存', '✅');
-                } else {
-                    throw new Error('上传接口返回错误');
+                if (this.wechatData !== profileData) {
+                    imageManager?.deleteManagedBackgroundByPath?.(finalUrl, { quiet: true, skipIfReferenced: true })?.catch?.(() => { });
+                    return;
                 }
+                const oldAvatar = String(profileData.getUserInfo()?.avatar || '').trim();
+                profileData.updateUserInfo({ avatar: finalUrl });
+                const preview = userAvatarButton?.isConnected ? document.getElementById('user-avatar-preview') : null;
+                if (preview) {
+                    preview.innerHTML = `<img src="${croppedImage}" style="width:100%;height:100%;object-fit:cover;">`;
+                }
+                if (oldAvatar && oldAvatar !== finalUrl) {
+                    imageManager?.deleteManagedBackgroundByPath?.(oldAvatar, { quiet: true, skipIfReferenced: true })?.catch?.(() => { });
+                }
+                this.phoneShell.showNotification('成功', '头像已上传并保存', '✅');
             } catch (err) {
                 if (String(err?.message || '') === '用户取消') return;
                 console.warn('微信头像上传服务器失败:', err);
                 this.phoneShell.showNotification('提示', '上传服务器失败，请检查酒馆后台', '⚠️');
+            }
+        };
+        userAvatarInput?.addEventListener('change', (e) => {
+            const file = e.target.files[0];
+            e.target.value = '';
+            if (file) return uploadUserAvatar(file);
+        });
+        userAvatarButton?.addEventListener('click', async () => {
+            const picker = new AlbumImagePicker();
+            try {
+                const source = await picker.chooseSource({ allowAlbum: false, allowBaiBai: true });
+                if (source === 'device') userAvatarInput?.click();
+                if (source === 'baibai') {
+                    const image = await picker.chooseBaiBaiImage(profileData.getUserInfo());
+                    if (image && userAvatarButton.isConnected) await uploadUserAvatar(image.path);
+                }
+            } catch (error) {
+                this.phoneShell.showNotification('打开相册失败', error.message || '无法读取柏宝绘相册', '❌');
             }
         });
 

@@ -5509,15 +5509,28 @@ renderChatRoom(chat) {
             this._refreshVisibleChatMessages(chatId);
         }
 
-        const novelAIReferences = await this._buildWechatPersonalImageReferences(message);
+        const useBaiBai = imageManager.usesBaiBai?.() === true;
         const generationPrompt = this._buildWechatImagePromptWithContactTags(message, promptText);
 
         try {
+            const novelAIReferences = useBaiBai ? [] : await this._buildWechatPersonalImageReferences(message);
+            const character = useBaiBai
+                ? (message.useUserReference === true || message.mediaType === '用户照片'
+                    ? this.app.wechatData.getUserInfo?.()
+                    : this._resolveWechatPersonalReferenceContact(message))
+                : null;
             const result = await imageManager.generate({
                 app: 'wechat',
                 prompt: generationPrompt,
                 novelAIReferences,
-                referenceImages: novelAIReferences
+                referenceImages: novelAIReferences,
+                ...(useBaiBai ? {
+                    provider: 'baibai',
+                    baibaiScenePrompt: promptText,
+                    baibaiCharacters: character ? [character] : [],
+                    baibaiFloor: message.fromMainChatTag === true ? message.tavernMessageIndex : undefined,
+                    nl: descriptionText
+                } : {})
             });
             const rawImageUrl = String(result?.imageUrl || result?.imageData || '').trim();
             const imageUrl = await this._persistWechatGeneratedImage(rawImageUrl, {

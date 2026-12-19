@@ -8291,6 +8291,7 @@ export class HoneyView {
             return integer ? Math.round(next) : next;
         };
         const provider = String(imageManager.resolveProvider?.({ app: 'honey' }) || imageStorage?.get?.('phone-image-provider') || 'novelai').trim() || 'novelai';
+        const useBaiBai = provider === 'baibai';
         let honeyWidth = readNumber('phone-image-honey-width', 832, 64, 2048, true);
         let honeyHeight = readNumber('phone-image-honey-height', 1216, 64, 2048, true);
         if (honeyWidth <= 64 && honeyHeight <= 64) {
@@ -8302,7 +8303,7 @@ export class HoneyView {
         const globalSeed = readNumber('phone-image-seed', -1, -1, 4294967295, true);
         const requestSeed = Number.isFinite(globalSeed) && globalSeed >= 0 ? Math.floor(globalSeed) : -1;
         const seedLogText = requestSeed >= 0 ? String(requestSeed) : '随机（Seed=-1）';
-        const promptPreview = typeof imageManager.previewFinalPrompt === 'function'
+        const promptPreview = !useBaiBai && typeof imageManager.previewFinalPrompt === 'function'
             ? imageManager.previewFinalPrompt({
                 app: 'honey',
                 prompt: normalizedPrompt,
@@ -8315,7 +8316,7 @@ export class HoneyView {
             : null;
         const sceneHostName = String(baseScene?.host || this.currentSceneData?.host || '').trim();
         const generationPrompt = this._buildHoneyImagePromptWithWechatContactTags(sceneHostName, normalizedPrompt);
-        const generationPromptPreview = generationPrompt !== normalizedPrompt && typeof imageManager.previewFinalPrompt === 'function'
+        const generationPromptPreview = !useBaiBai && generationPrompt !== normalizedPrompt && typeof imageManager.previewFinalPrompt === 'function'
             ? imageManager.previewFinalPrompt({
                 app: 'honey',
                 prompt: generationPrompt,
@@ -8352,7 +8353,7 @@ export class HoneyView {
             }
         }
 
-        console.log([
+        if (!useBaiBai) console.log([
             auto ? '[Honey NAI] 自动请求直播生图' : '[Honey NAI] 即将请求直播生图',
             `尺寸: ${honeyWidth}x${honeyHeight}`,
             `Steps: ${imageSteps}`,
@@ -8411,6 +8412,7 @@ export class HoneyView {
         this._refreshHoneyImageGenerationView(sourceRoot);
 
         try {
+            const hostContact = useBaiBai ? this._resolveHoneyHostWechatContact(sceneHostName) : null;
             const result = await imageManager.generate({
                 app: 'honey',
                 prompt: generationPrompt,
@@ -8419,7 +8421,12 @@ export class HoneyView {
                 steps: imageSteps,
                 scale: imageScale,
                 seed: requestSeed,
-                novelAIReferences
+                novelAIReferences,
+                ...(useBaiBai ? {
+                    provider: 'baibai',
+                    baibaiScenePrompt: normalizedPrompt,
+                    baibaiCharacters: sceneHostName ? [hostContact || { name: sceneHostName }] : []
+                } : {})
             });
             if (!result) throw new Error('生成完成但未返回媒体结果');
 

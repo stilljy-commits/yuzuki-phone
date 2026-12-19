@@ -8,11 +8,12 @@ const indexSource = fs.readFileSync(new URL('../index.js', import.meta.url), 'ut
 
 test('version 1.7.1 retains all 1.7.0 notices and appends the two requested fixes', () => {
     const current = updateLog.versions['1.7.1'];
-    assert.equal(manifest.version, '1.7.1-p2');
+    assert.equal(manifest.version, '1.7.1-p3');
     assert.equal(manifest.auto_update, false);
-    assert.ok(indexSource.includes("const ST_PHONE_VERSION = '1.7.1-p2';"));
+    assert.ok(indexSource.includes("const ST_PHONE_VERSION = '1.7.1-p3';"));
     assert.ok(updateLog.versions['1.6.4-p1']);
-    assert.equal(updateLog.versions[manifest.version].date, '2026-12-05');
+    assert.equal(updateLog.versions['1.7.1-p2'].date, '2026-12-05');
+    assert.equal(updateLog.versions[manifest.version].date, '2026-12-20');
     assert.equal(current.date, '2026-11-19');
     assert.deepEqual(current.items, [
         '【优化】音乐卡片支持独立设置字体颜色，默认黑色，字体继续跟随酒馆。',

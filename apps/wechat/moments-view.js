@@ -1070,11 +1070,13 @@ export class MomentsView {
                 : promptText;
             this._assertMomentImageTaskActive(momentId, index, generationId);
             promptText = String(translatedPrompt || promptText).trim();
+            const useBaiBai = resolvedImageProvider === 'baibai';
             const generationContext = await this._buildMomentImageGenerationContext(
                 moment,
                 index,
                 promptText,
-                taskController.signal
+                taskController.signal,
+                useBaiBai
             );
             this._assertMomentImageTaskActive(momentId, index, generationId);
             const generationPrompt = generationContext.prompt;
@@ -1094,7 +1096,13 @@ export class MomentsView {
                 app: 'wechat',
                 prompt: generationPrompt,
                 novelAIReferences,
-                signal: taskController.signal
+                signal: taskController.signal,
+                ...(useBaiBai ? {
+                    provider: 'baibai',
+                    baibaiScenePrompt: promptText,
+                    baibaiCharacters: generationContext.characters,
+                    nl: displayDescription
+                } : {})
             });
             this._assertMomentImageTaskActive(momentId, index, generationId);
             const rawImageUrl = String(result?.imageUrl || result?.imageData || '').trim();
@@ -1320,7 +1328,7 @@ export class MomentsView {
             || null;
     }
 
-    async _buildMomentImageGenerationContext(moment = null, index = 0, promptText = '', signal = null) {
+    async _buildMomentImageGenerationContext(moment = null, index = 0, promptText = '', signal = null, useBaiBai = false) {
         const parsedPrompt = this._parsePromptDescriptionPair(promptText);
         const basePrompt = String(parsedPrompt.prompt || promptText || '').trim();
         const parsed = this._parseMomentImageItem(Array.isArray(moment?.images) ? moment.images[index] : '');
@@ -1338,6 +1346,7 @@ export class MomentsView {
 
         const contacts = this.app?.wechatData?.getContacts?.() || [];
         const identityTagGroups = [];
+        const characters = [];
         const referenceTasks = [];
         const skippedNames = [];
         const seenEntities = new Set();
@@ -1352,6 +1361,10 @@ export class MomentsView {
 
             const tags = String(entity?.naiPromptTags || entity?.imageTags || '').trim();
             if (tags) identityTagGroups.push(tags);
+            if (useBaiBai) {
+                characters.push(entity);
+                return;
+            }
 
             const referenceImage = String(entity?.naiReferenceImage || entity?.referenceImage || '').trim();
             const referenceEnabled = entity?.naiReferenceEnabled !== false
@@ -1417,7 +1430,8 @@ export class MomentsView {
             prompt: this._mergeMomentImageTags(...identityTagGroups, basePrompt),
             references,
             referenceNames,
-            useUserReference
+            useUserReference,
+            ...(useBaiBai ? { characters } : {})
         };
     }
 
