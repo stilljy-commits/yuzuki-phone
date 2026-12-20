@@ -55,11 +55,11 @@ import {
 } from './apps/mofo/mofo-renderer.js';
 
 const ST_PHONE_BASE_URL = new URL('./', import.meta.url).href;
-const ST_PHONE_VERSION = '1.7.1-p3';
+const ST_PHONE_VERSION = '1.7.1-p4';
 const ST_PHONE_CSS_REVISION = '20261118-online-group-invitation';
 const ST_PHONE_APP_SWIPE_REVISION = '20261002-wechat-chat-return';
 const ST_PHONE_ALBUM_MODULE_REVISION = '20261114-stable-picture-icons';
-const ST_PHONE_WECHAT_MODULE_REVISION = '20261204-active-voice-p2-baibai';
+const ST_PHONE_WECHAT_MODULE_REVISION = '20261204-active-voice-p2-baibai-portraits';
 const ST_PHONE_WEIBO_MODULE_REVISION = '20261002-first-return-guard';
 const ST_PHONE_X_MODULE_REVISION = '20261010-publish-guard';
 const ST_PHONE_HONEY_ASSET_REVISION = '20261003-theme-media-recovery';
@@ -169,9 +169,8 @@ const ST_PHONE_CURRENT_UPDATE = {
     version: ST_PHONE_VERSION,
     date: '2026-12-20',
     items: [
-        "【新增】全局生图设置可选择柏宝绘出图，使用柏宝绘的模型、工作流和尺寸。",
-        "【新增】人物出图优先使用柚月资料，柏宝绘匹配到同一人物时补充缺项。",
-        "【新增】微信好友头像和个人头像可从柏宝绘相册选择并裁剪。"
+        "【新增】微信人物详情可直接更换头像，保存后同步到聊天。",
+        "【优化】柏宝绘相册采用竖图预览，最近用过的图片和相册优先，其余图片按更新时间倒序排列。"
     ]
 };
 

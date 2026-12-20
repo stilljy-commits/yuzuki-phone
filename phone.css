@@ -10334,6 +10334,17 @@ input:checked + .toggle-slider:before {
     align-items: center;
     margin-bottom: 16px;
 }
+.wechat-app .wechat-profile-avatar {
+    width: 64px;
+    height: 64px;
+    border-radius: 12px;
+    overflow: hidden;
+}
+.wechat-app .wechat-profile-avatar-change {
+    min-height: 30px;
+    margin-top: 5px;
+    white-space: nowrap;
+}
 .wechat-app .wechat-profile-voice-toggle {
     display: grid;
     gap: 4px;

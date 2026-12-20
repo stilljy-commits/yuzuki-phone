@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { AlbumImagePicker } from '../apps/album/album-image-picker.js';
+import { ImageCropper } from '../apps/settings/image-cropper.js?v=20261204-integration171';
+import { ContactsView } from '../apps/wechat/contacts-view.js';
 import { BAIBAI_IMAGE_ENABLED_KEY, getBaiBaiGalleryFolders, getBaiBaiGalleryImages } from '../config/baibai-image.js';
 import { ImageGenerationManager } from '../config/image-generation-manager.js';
 import { createPublicImageAPI } from '../config/public-image-api.js';
@@ -189,5 +191,87 @@ test('the avatar source exposes BaiBai only where requested and shows all photos
     });
     await picker.chooseImage({ group: { key: 'baibai', label: '好友 <头像>', images } });
     assert.match(overlay.innerHTML, /好友 &lt;头像&gt;/);
+    assert.match(overlay.innerHTML, /album-image-picker-grid is-portrait/);
     assert.equal((overlay.innerHTML.match(/data-album-image-index=/g) || []).length, 6);
+});
+
+test('BaiBai remembers successfully used photos and their folders across picker instances', async t => {
+    const oldTavern = globalThis.SillyTavern;
+    globalThis.SillyTavern = { getContext: () => ({ getRequestHeaders: () => ({ 'Content-Type': 'application/json' }) }) };
+    t.after(() => {
+        if (oldTavern === undefined) delete globalThis.SillyTavern;
+        else globalThis.SillyTavern = oldTavern;
+    });
+    t.mock.method(globalThis, 'fetch', async (endpoint, init) => {
+        if (endpoint.endsWith('/folders')) return Response.json(['柏宝绘_甲', '柏宝绘_乙']);
+        assert.deepEqual(JSON.parse(init.body), { folder: '柏宝绘_乙', sortField: 'date', sortOrder: 'desc' });
+        return Response.json(['newest.png', 'newer.png', 'used.png']);
+    });
+    const stored = new Map();
+    const storage = { get: key => stored.get(key), set: async (key, value) => stored.set(key, value) };
+    const usedCopy = { path: `/user/images/${encodeURIComponent('柏宝绘_乙')}/used.png`, sourceKey: 'baibai' };
+    await new AlbumImagePicker(null, storage).rememberBaiBaiImageUse(usedCopy);
+    const reopened = new AlbumImagePicker(null, storage);
+    const mount = { isConnected: true };
+    reopened._getMount = () => mount;
+    reopened._chooseBaiBaiFolder = async folders => {
+        assert.deepEqual(folders.map(folder => folder.label), ['乙', '甲']);
+        return folders[0];
+    };
+    reopened.chooseImage = ({ group }) => group.images;
+    const images = await reopened.chooseBaiBaiImage({ realName: '甲' });
+    assert.deepEqual(images.map(image => image.filename), ['used.png', 'newest.png', 'newer.png']);
+});
+
+test('changing an avatar from the contact view crops and syncs it before marking the gallery image used', async t => {
+    const calls = [];
+    const oldWindow = globalThis.window;
+    globalThis.window = { VirtualPhone: { imageManager: {
+        async uploadDataUrl(dataUrl, target) {
+            calls.push(['upload', dataUrl, target]);
+            return '/backgrounds/new.png';
+        },
+        async deleteManagedBackgroundByPath(path) { calls.push(['cleanup', path]); }
+    } } };
+    t.after(() => {
+        if (oldWindow === undefined) delete globalThis.window;
+        else globalThis.window = oldWindow;
+    });
+    const contact = { id: 'a', name: '甲', avatar: '/backgrounds/old.png' };
+    const chat = { avatar: contact.avatar };
+    const wechatData = {
+        getContact: () => contact,
+        getChatByContactId: () => chat,
+        syncContactAvatar(id, avatar) {
+            assert.equal(id, contact.id);
+            calls.push(['sync', avatar]);
+            contact.avatar = chat.avatar = avatar;
+            return true;
+        }
+    };
+    const picker = {
+        chooseSource: async options => options.allowBaiBai && 'baibai',
+        chooseBaiBaiImage: async () => ({ path: '/user/images/photo.png', sourceKey: 'baibai' }),
+        rememberBaiBaiImageUse: async image => calls.push(['recent', image.path])
+    };
+    const view = new ContactsView({ wechatData, phoneShell: { showNotification() {} }, renderAvatar: avatar => avatar });
+    view._getAlbumImagePicker = () => picker;
+    t.mock.method(ImageCropper.prototype, 'openUrl', async path => {
+        calls.push(['crop', path]);
+        return PNG;
+    });
+    const button = { isConnected: true, addEventListener(_event, handler) { this.click = handler; } };
+    const input = { addEventListener() {} };
+    const preview = {};
+    view._bindContactAvatarChange({ button, input, preview, contact, isCurrent: () => true });
+    await button.click();
+    assert.deepEqual(calls, [
+        ['crop', '/user/images/photo.png'],
+        ['upload', PNG, 'contact_avatar'],
+        ['sync', '/backgrounds/new.png'],
+        ['cleanup', '/backgrounds/old.png'],
+        ['recent', '/user/images/photo.png']
+    ]);
+    assert.equal(preview.innerHTML, chat.avatar);
+    assert.equal(button.disabled, false);
 });

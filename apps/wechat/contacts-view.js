@@ -14,8 +14,8 @@
 // ========================================
 import { ImageCropper } from '../settings/image-cropper.js?v=20261204-integration171';
 import { AlbumData } from '../album/album-data.js';
-import { AlbumImagePicker } from '../album/album-image-picker.js?v=baibai';
-import { ContactProfileView } from './contact-profile.js?v=20261204-voice-history-p2';
+import { AlbumImagePicker } from '../album/album-image-picker.js?v=baibai-portraits';
+import { ContactProfileView } from './contact-profile.js?v=20261204-profile-avatar';
 import { TtsVoicePreview, isVoicePreviewViewActive, watchVoicePreviewView } from '../../config/tts-preview.js?v=20261204-integration171';
 import { sortVoicePoolByUsage } from '../../config/voice-pool-usage.js?v=20261204-active-voice-p2';
 
@@ -33,6 +33,92 @@ export class ContactsView {
             this._albumImagePicker = new AlbumImagePicker(albumData);
         }
         return this._albumImagePicker;
+    }
+
+    _bindContactAvatarChange({ button, input, preview, contact, isCurrent, onSaved }) {
+        if (!button || !input) return;
+        const data = this.app.wechatData;
+        const id = contact.id;
+        const isActive = () => button.isConnected && isCurrent() && this.app.wechatData === data && data.getContact(id) === contact;
+        const notify = (...args) => this.app.phoneShell.showNotification(...args);
+        const albumPicker = this._getAlbumImagePicker();
+        let changing = false;
+
+        const saveAvatar = async ({ file, image }) => {
+            if (!isActive()) return;
+            if (file?.size > 5 * 1024 * 1024) {
+                notify('提示', '图片太大，请选择小于5MB的图片', '⚠️');
+                return;
+            }
+            const cropper = new ImageCropper({
+                title: '裁剪好友头像',
+                aspectRatio: 1,
+                outputWidth: 512,
+                outputHeight: 512,
+                quality: 0.92,
+                maxFileSize: (image?.sourceKey === 'baibai' ? 25 : 5) * 1024 * 1024
+            });
+            const cropped = image ? await cropper.openUrl(image.path) : await cropper.open(file);
+            if (!isActive()) return;
+            const manager = window.VirtualPhone?.imageManager;
+            notify('处理中', '正在上传头像...', '⏳');
+            const uploaded = await manager?.uploadDataUrl?.(cropped, 'contact_avatar');
+            if (!uploaded) throw new Error('图片上传管理器未初始化');
+            const cleanup = path => manager?.deleteManagedBackgroundByPath?.(path, { quiet: true, skipIfReferenced: true })?.catch?.(() => {});
+            if (!isActive()) {
+                cleanup(uploaded);
+                return;
+            }
+            const previous = String(contact.avatar || '').trim();
+            const synced = data.syncContactAvatar(id, uploaded);
+            const chat = data.getChatByContactId?.(id);
+            if (!synced || contact.avatar !== uploaded || (chat && chat.avatar !== uploaded)) {
+                data.syncContactAvatar(id, previous || '👤');
+                cleanup(uploaded);
+                throw new Error('头像写入联系人数据失败，请重新打开联系人后再试');
+            }
+            if (window.VirtualPhone) window.VirtualPhone.cachedWechatData = data;
+            if (previous && previous !== uploaded) cleanup(previous);
+            if (preview) preview.innerHTML = this.app.renderAvatar(uploaded, '👤', this._getContactDisplayName(contact));
+            onSaved?.(uploaded);
+            await albumPicker.rememberBaiBaiImageUse(image);
+            notify('成功', '头像已裁剪并保存', '✅');
+        };
+
+        const run = async action => {
+            if (changing || !isActive()) return;
+            changing = true;
+            button.disabled = true;
+            try {
+                await action();
+            } catch (error) {
+                if (error?.message !== '用户取消' && isActive()) {
+                    notify('更换失败', error?.message || '头像更换失败', '❌');
+                }
+            } finally {
+                changing = false;
+                button.disabled = false;
+            }
+        };
+        button.addEventListener('click', () => run(async () => {
+            const source = await albumPicker.chooseSource({ allowBaiBai: true });
+            if (!source || !isActive()) return;
+            if (source === 'device') {
+                input.click();
+                return;
+            }
+            if (source === 'album' && !albumPicker.albumData?.getImages?.()?.length) {
+                notify('提示', '相册 App 里还没有可复用的图片', 'ℹ️');
+                return;
+            }
+            const image = source === 'baibai' ? await albumPicker.chooseBaiBaiImage(contact) : await albumPicker.chooseImage();
+            if (image) await saveAvatar({ image });
+        }));
+        input.addEventListener('change', event => {
+            const file = event.target.files?.[0];
+            event.target.value = '';
+            if (file) return run(() => saveAvatar({ file }));
+        });
     }
 
     _escapeAttr(value = '') {
@@ -1296,108 +1382,13 @@ export class ContactsView {
             }
         });
 
-        const applySelectedAvatar = async (nextAvatar, successMessage) => {
-            if (this.app.wechatData.getContact(safeContactId) !== contact) throw new Error('当前会话已切换，请重新选择头像');
-            const safeNextAvatar = String(nextAvatar || '').trim();
-            if (!safeNextAvatar) throw new Error('头像路径无效');
-
-            const oldAvatar = String(selectedAvatar || contact.avatar || '').trim();
-            const preview = query('#edit-contact-avatar-preview');
-            if (safeNextAvatar === oldAvatar) {
-                if (preview) preview.innerHTML = this.app.renderAvatar(safeNextAvatar, '👤', this._getContactDisplayName(contact));
-                this.app.phoneShell.showNotification('提示', '当前已经在使用这张头像', 'ℹ️');
-                return;
-            }
-
-            selectedAvatar = safeNextAvatar;
-            if (preview) preview.innerHTML = this.app.renderAvatar(selectedAvatar, '👤', this._getContactDisplayName(contact));
-
-            const synced = this.app.wechatData.syncContactAvatar(safeContactId, selectedAvatar);
-            const savedContact = this.app.wechatData.getContact(safeContactId)
-                || this.app.wechatData.findContactByNameLoose?.(contact.name, { includeChats: false });
-            const savedChat = this.app.wechatData.getChatByContactId?.(safeContactId);
-            const contactAvatarSaved = String(savedContact?.avatar || '').trim() === selectedAvatar;
-            const chatAvatarSaved = !savedChat || String(savedChat.avatar || '').trim() === selectedAvatar;
-            if (!synced || !contactAvatarSaved || !chatAvatarSaved) {
-                selectedAvatar = oldAvatar || contact.avatar || '👤';
-                this.app.wechatData.syncContactAvatar(safeContactId, selectedAvatar);
-                if (preview) preview.innerHTML = this.app.renderAvatar(selectedAvatar, '👤', this._getContactDisplayName(contact));
-                throw new Error('头像写入联系人数据失败，请重新打开联系人后再试');
-            }
-
-            if (window.VirtualPhone) {
-                window.VirtualPhone.cachedWechatData = this.app.wechatData;
-            }
-            if (oldAvatar && oldAvatar !== selectedAvatar) {
-                window.VirtualPhone?.imageManager?.deleteManagedBackgroundByPath?.(
-                    oldAvatar,
-                    { quiet: true, skipIfReferenced: true }
-                )?.catch?.(() => { });
-            }
-            this.app.phoneShell.showNotification('成功', successMessage, '✅');
-        };
-
-        query('#upload-edit-contact-avatar')?.addEventListener('click', async () => {
-            const picker = this._getAlbumImagePicker();
-            try {
-                const source = await picker.chooseSource({ allowBaiBai: true });
-                if (source === 'device') {
-                    query('#edit-contact-avatar-upload')?.click();
-                    return;
-                }
-                if (!source) return;
-                if (source === 'album' && !picker.albumData?.getImages?.()?.length) {
-                    this.app.phoneShell.showNotification('提示', '相册 App 里还没有可复用的图片', 'ℹ️');
-                    return;
-                }
-                const image = source === 'baibai' ? await picker.chooseBaiBaiImage(contact) : await picker.chooseImage();
-                if (!image || !currentView.isConnected) return;
-                const cropper = new ImageCropper({
-                    title: '裁剪好友头像', aspectRatio: 1, outputWidth: 512, outputHeight: 512,
-                    ...(source === 'baibai' ? { maxFileSize: 25 * 1024 * 1024 } : {})
-                });
-                const croppedImage = await cropper.openUrl(image.path);
-                if (!currentView.isConnected) return;
-                const uploadedAvatar = await window.VirtualPhone?.imageManager?.uploadDataUrl?.(croppedImage, 'contact_avatar');
-                if (!uploadedAvatar) throw new Error('图片上传管理器未初始化');
-                await applySelectedAvatar(uploadedAvatar, '相册头像已裁剪并保存');
-            } catch (err) {
-                if (String(err?.message || '') === '用户取消') return;
-                console.warn('复用相册头像失败:', err);
-                this.app.phoneShell.showNotification('更换失败', err?.message || '头像更换失败', '❌');
-            }
-        });
-
-        query('#edit-contact-avatar-upload')?.addEventListener('change', async (e) => {
-            const file = e.target.files[0];
-            if (!file) return;
-            e.target.value = '';
-
-            if (file.size > 5 * 1024 * 1024) {
-                this.app.phoneShell.showNotification('提示', '图片太大，请选择小于5MB的图片', '⚠️');
-                return;
-            }
-
-            try {
-                const cropper = new ImageCropper({
-                    title: '裁剪好友头像',
-                    aspectRatio: 1,
-                    outputWidth: 512,
-                    outputHeight: 512,
-                    quality: 0.92,
-                    maxFileSize: 5 * 1024 * 1024
-                });
-                const croppedImage = await cropper.open(file);
-
-                this.app.phoneShell.showNotification('处理中', '正在上传头像...', '⏳');
-                const uploadedAvatar = await window.VirtualPhone?.imageManager?.uploadDataUrl?.(croppedImage, 'contact_avatar');
-                if (!uploadedAvatar) throw new Error('图片上传管理器未初始化');
-                await applySelectedAvatar(uploadedAvatar, '头像已上传并保存');
-            } catch (err) {
-                if (String(err?.message || '') === '用户取消') return;
-                console.warn('头像上传服务器失败:', err);
-                this.app.phoneShell.showNotification('上传失败', err?.message || '头像上传失败', '❌');
-            }
+        this._bindContactAvatarChange({
+            button: query('#upload-edit-contact-avatar'),
+            input: query('#edit-contact-avatar-upload'),
+            preview: query('#edit-contact-avatar-preview'),
+            contact,
+            isCurrent: () => (document.querySelector('.phone-view-current') || document) === currentView,
+            onSaved: avatar => { selectedAvatar = avatar; }
         });
 
         query('#edit-contact-reference-preview')?.addEventListener('click', () => {
@@ -1892,7 +1883,8 @@ export class ContactsView {
 
         const uploadBtn = currentView.querySelector('#upload-friend-avatar');
         const fileInput = currentView.querySelector('#friend-avatar-upload');
-        const uploadAvatar = async (source) => {
+        let selectedGalleryImage = null;
+        const uploadAvatar = async (source, galleryImage = null) => {
             const fromGallery = typeof source === 'string';
             if (!fromGallery && source.size > 5 * 1024 * 1024) {
                 this.app.phoneShell.showNotification('提示', '图片太大，请选择小于5MB的图片', '⚠️');
@@ -1915,6 +1907,7 @@ export class ContactsView {
                 const uploadedAvatar = await window.VirtualPhone?.imageManager?.uploadDataUrl?.(croppedImage, 'friend_avatar');
                 if (!uploadedAvatar) throw new Error('图片上传管理器未初始化');
                 selectedAvatar = uploadedAvatar;
+                selectedGalleryImage = galleryImage;
 
                 const preview = currentView.querySelector('#friend-avatar-preview');
                 if (preview) {
@@ -1943,7 +1936,7 @@ export class ContactsView {
                         realName: currentView.querySelector('#friend-real-name-input')?.value,
                         name: currentView.querySelector('#friend-name-input')?.value
                     });
-                    if (image && currentView.isConnected) await uploadAvatar(image.path);
+                    if (image && currentView.isConnected) await uploadAvatar(image.path, image);
                 }
             } catch (error) {
                 this.app.phoneShell.showNotification('打开相册失败', error.message || '无法读取柏宝绘相册', '❌');
@@ -1989,7 +1982,8 @@ export class ContactsView {
             this.app.wechatData.setContactGender?.(createdContact.id || name, gender);
             this.app.wechatData.setContactAvatarGroup?.(createdContact.id || name, avatarGroup);
             if (selectedAvatar) {
-                this.app.wechatData.syncContactAvatar(createdContact.id || name, selectedAvatar);
+                const synced = this.app.wechatData.syncContactAvatar(createdContact.id || name, selectedAvatar);
+                if (synced && selectedGalleryImage) await this._getAlbumImagePicker().rememberBaiBaiImageUse(selectedGalleryImage);
             } else {
                 await this.app._ensureWechatAvatarPoolLoaded?.();
                 const autoAvatar = this.app._resolveAutoAvatarForName?.(createdContact.name || name, gender, avatarGroup);

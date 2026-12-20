@@ -420,6 +420,15 @@
     object-position: center !important;
 }
 
+#phone-panel-content .phone-screen .album-image-picker-grid.is-portrait {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+}
+
+#phone-panel-content .phone-screen .album-image-picker-grid.is-portrait .album-image-picker-tile {
+    aspect-ratio: 3 / 4 !important;
+}
+
 #phone-panel-content .phone-screen .album-image-picker-tile.is-broken::before {
     content: "\f1c5";
     font-family: "Font Awesome 6 Free";

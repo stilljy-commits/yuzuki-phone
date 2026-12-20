@@ -11,7 +11,7 @@
  * ======================================================== */
 // 微信APP主程序
 import { ChatView } from './chat-view.js?v=baibai';
-import { ContactsView } from './contacts-view.js?v=baibai';
+import { ContactsView } from './contacts-view.js?v=baibai-portraits';
 import { MomentsView } from './moments-view.js?v=baibai';
 import { WechatData } from './wechat-data.js?v=20261204-active-voice-p2';
 import { readImportantCharacterDatabase } from './character-database.js?v=20261204-integration171';
@@ -21,7 +21,7 @@ import { getWechatReadablePalette } from './readable-colors.js?v=20261109-readab
 import { bindPhoneColorPickers } from '../../phone/color-picker.js';
 import { normalizePhoneHexColor } from '../../config/phone-colors.js';
 import { ImageCropper } from '../settings/image-cropper.js?v=20261204-integration171';
-import { AlbumImagePicker } from '../album/album-image-picker.js?v=baibai';
+import { AlbumImagePicker } from '../album/album-image-picker.js?v=baibai-portraits';
 import { formatWechatChatListTime } from './chat-list-time.js?v=20260717-wechat-list-time';
 import {
     DEFAULT_WECHAT_CHAT_STYLE_ID,
@@ -9335,6 +9335,7 @@ export class WechatApp {
                     imageManager?.deleteManagedBackgroundByPath?.(oldAvatar, { quiet: true, skipIfReferenced: true })?.catch?.(() => { });
                 }
                 this.phoneShell.showNotification('成功', '头像已上传并保存', '✅');
+                return true;
             } catch (err) {
                 if (String(err?.message || '') === '用户取消') return;
                 console.warn('微信头像上传服务器失败:', err);
@@ -9347,13 +9348,15 @@ export class WechatApp {
             if (file) return uploadUserAvatar(file);
         });
         userAvatarButton?.addEventListener('click', async () => {
-            const picker = new AlbumImagePicker();
+            const picker = new AlbumImagePicker(null, this.storage);
             try {
                 const source = await picker.chooseSource({ allowAlbum: false, allowBaiBai: true });
                 if (source === 'device') userAvatarInput?.click();
                 if (source === 'baibai') {
                     const image = await picker.chooseBaiBaiImage(profileData.getUserInfo());
-                    if (image && userAvatarButton.isConnected) await uploadUserAvatar(image.path);
+                    if (image && userAvatarButton.isConnected && await uploadUserAvatar(image.path)) {
+                        await picker.rememberBaiBaiImageUse(image);
+                    }
                 }
             } catch (error) {
                 this.phoneShell.showNotification('打开相册失败', error.message || '无法读取柏宝绘相册', '❌');

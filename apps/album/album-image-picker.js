@@ -7,9 +7,14 @@
 
 import { getBaiBaiGalleryFolders, getBaiBaiGalleryImages } from '../../config/baibai-image.js';
 
+const BAIBAI_RECENT_USE_KEY = 'phone-baibai-gallery-recent-use';
+const BAIBAI_IMAGE_ROOT = '/user/images/';
+const MAX_RECENT_IMAGES = 200;
+
 export class AlbumImagePicker {
-    constructor(albumData) {
+    constructor(albumData, storage = albumData?.storage) {
         this.albumData = albumData;
+        this.storage = storage;
         this._activeOverlay = null;
         this._activeResolve = null;
         this._activeSource = 'all';
@@ -20,7 +25,7 @@ export class AlbumImagePicker {
         const link = document.createElement('link');
         link.id = 'album-image-picker-css';
         link.rel = 'stylesheet';
-        link.href = new URL('./album-image-picker.css?v=baibai', import.meta.url).href;
+        link.href = new URL('./album-image-picker.css?v=baibai-portraits', import.meta.url).href;
         document.head.appendChild(link);
     }
 
@@ -83,15 +88,43 @@ export class AlbumImagePicker {
         const folders = await getBaiBaiGalleryFolders(contact);
         if (!mount.isConnected || mount !== this._getMount()) return null;
         if (!folders.length) throw new Error('柏宝绘相册还没有角色照片。');
+        const recentImages = this._getBaiBaiRecentUse();
+        const recentFolders = new Map();
+        for (const [imagePath, usedAt] of Object.entries(recentImages)) {
+            const folderPath = imagePath.slice(0, imagePath.lastIndexOf('/'));
+            recentFolders.set(folderPath, Math.max(recentFolders.get(folderPath) || 0, usedAt));
+        }
+        const folderUse = folder => recentFolders.get(BAIBAI_IMAGE_ROOT + encodeURIComponent(folder.key)) || 0;
+        folders.sort((a, b) => folderUse(b) - folderUse(a));
         const folder = folders.length === 1 ? folders[0] : await this._chooseBaiBaiFolder(folders);
         if (!folder) return null;
         const images = await getBaiBaiGalleryImages(folder.key);
         if (!mount.isConnected || mount !== this._getMount()) return null;
         if (!images.length) throw new Error('这个柏宝绘相册里没有可用的图片。');
+        // Unused images keep SillyTavern's descending file modification order.
+        images.sort((a, b) => (recentImages[b.path] || 0) - (recentImages[a.path] || 0));
         return this.chooseImage({
             title: '柏宝绘相册',
             group: { key: 'baibai', label: folder.label, images }
         });
+    }
+
+    _getBaiBaiRecentUse() {
+        const stored = this.storage?.get?.(BAIBAI_RECENT_USE_KEY);
+        return Object.fromEntries(Object.entries(stored || {}).filter(([path, usedAt]) =>
+            path.startsWith(BAIBAI_IMAGE_ROOT) && Number.isFinite(usedAt) && usedAt > 0));
+    }
+
+    async rememberBaiBaiImageUse(image) {
+        if (image?.sourceKey !== 'baibai' || !image.path?.startsWith(BAIBAI_IMAGE_ROOT)) return;
+        const used = this._getBaiBaiRecentUse();
+        used[image.path] = Date.now();
+        const recent = Object.fromEntries(Object.entries(used).sort((a, b) => b[1] - a[1]).slice(0, MAX_RECENT_IMAGES));
+        try {
+            await this.storage?.set?.(BAIBAI_RECENT_USE_KEY, recent);
+        } catch (error) {
+            console.warn('记录柏宝绘相册使用时间失败:', error);
+        }
     }
 
     _chooseBaiBaiFolder(folders) {
@@ -181,7 +214,7 @@ export class AlbumImagePicker {
                                         </span>
                                         ${canFocus ? '<i class="fa-solid fa-chevron-right album-image-picker-source-arrow" aria-hidden="true"></i>' : ''}
                                     </button>
-                                    <div class="album-image-picker-grid">
+                                    <div class="album-image-picker-grid${externalGroup?.key === 'baibai' ? ' is-portrait' : ''}">
                                         ${shownImages.map(image => {
                                             const index = images.indexOf(image);
                                             return `
